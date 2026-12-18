@@ -142,5 +142,6 @@ Everything lives in `/data`:
 | `legacy/<id>/…` | Saved files of Legacy entries. |
 | `images/` | Cached logos and screenshots. |
 | `ruffle/` | Ruffle. |
+| `signin.json`, `sessions.json` | Remembered sign-ins (hashes), and who is signed in, so restarting or updating doesn't sign anyone out (only a SHA-256 of each session id is kept). |
 
 Removing a game deletes its files. Deleting `/data` resets the app.
