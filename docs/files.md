@@ -1,0 +1,26 @@
+# A guide to every file
+
+Every source file starts with a header explaining its job, and the code is
+commented line by line.
+
+| File | What it does |
+| --- | --- |
+| `compose.yaml` | Docker Compose for any server: builds the image, publishes ports 8087 and 8089, keeps `/data` in `./data`. |
+| `zimaos/compose.yaml` | The same for ZimaOS/CasaOS import; downloads the app code from the GitHub release on first start. |
+| `Dockerfile` | `node:22-alpine` and the app code. Nothing else is needed. |
+| `app/server.js` | Both web servers: the pages (8087) and the games (8089). Routes, the player page, file serving with byte ranges. |
+| `app/lib/config.js` | Settings from environment variables, and Flashpoint's and npm's addresses. |
+| `app/lib/util.js` | HTML escaping, reading forms and cookies, responses, CSRF tokens, the home-network check, sizes. |
+| `app/lib/store.js` | `library.json`: My games and the settings, written safely and in batches. |
+| `app/lib/flashpoint.js` | Talks to Flashpoint's search API, caches results, and works out each game's ZIP address and whether it plays here. |
+| `app/lib/games.js` | Saving (downloads with checksum and progress), removing, finding a playing game's files in its ZIP or on the Legacy server, and the picture cache. |
+| `app/lib/zip.js` | Reads files straight out of a ZIP (including ZIP64) without unpacking it. |
+| `app/lib/ruffle.js` | Downloads Ruffle from npm, checks it, and unpacks it with a small tar reader. |
+| `app/lib/views.js` | The HTML of every page. |
+| `app/lib/icons.js` | The shared "Classic Live" icon set and app logos. |
+| `app/public/classic.css` | The shared "Classic Live" theme. |
+| `app/public/style.css` | The arcade's own styles. |
+| `app/public/app.js` | Confirm questions, live download progress bars, and the player's Full screen and Restart buttons. |
+| `app/public/player.js` | Runs on the games port: sets up Ruffle and points the game's requests at the saved files. |
+| `app/public/icons.js` | The icon set for the browser. |
+| `app/public/icon.svg` | The app's icon (dashboard tile and browser tab). |

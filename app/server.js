@@ -1,0 +1,335 @@
+'use strict';
+// ============================================================================
+// server.js — Rosings Arcade's two web servers.
+//
+//   WEB_PORT (8087): the pages you use — search, game pages, My games,
+//   settings — plus a little JSON for progress bars.
+//
+//   CONTENT_PORT (8089): the games themselves, Ruffle, and the player page.
+//   Games are old code from all over the web, so they run from a different
+//   port: browsers treat it as a different site, so a game's scripts can't
+//   read or click anything on the app's pages.
+//
+// Both answer only home-network and VPN (Tailscale) addresses unless
+// ALLOW_PUBLIC=true. There is no password: anyone on your network can use it.
+// ============================================================================
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { Transform } = require('stream');
+const config = require('./lib/config');
+const store = require('./lib/store');
+const util = require('./lib/util');
+const fp = require('./lib/flashpoint');
+const games = require('./lib/games');
+const ruffle = require('./lib/ruffle');
+const views = require('./lib/views');
+
+const { html, json, send, redirect, esc, isUuid } = util;
+
+// ---------- Static files ----------
+const PUBLIC = path.join(__dirname, 'public');
+const STATIC = {
+  '/classic.css': 'text/css; charset=utf-8',
+  '/style.css': 'text/css; charset=utf-8',
+  '/icons.js': 'text/javascript; charset=utf-8',
+  '/app.js': 'text/javascript; charset=utf-8',
+  '/icon.svg': 'image/svg+xml',
+};
+
+// Messages shown after an action, picked by ?done=<code>.
+const DONE = {
+  saving: ['Saving to My games. It downloads in the background.', 'ok'],
+  removed: ['Removed, and its files deleted.', 'ok'],
+  retrying: ['Trying the download again.', 'ok'],
+  settings: ['Settings saved.', 'ok'],
+  ruffle: ['Ruffle is up to date.', 'ok'],
+};
+
+// Ruffle's state for the settings page.
+const ruffleState = { error: '' };
+
+// ---------- Helpers ----------
+
+// The host name the browser used to reach us, without the port (for the game frame's address).
+function requestHost(req) {
+  const h = String(req.headers.host || '').trim();
+  const m = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?$/i.exec(h);
+  return m ? m[1] : 'localhost';
+}
+// Where games are served from, as the browser should see it.
+function contentBase(req) {
+  return config.CONTENT_URL ? config.CONTENT_URL.replace(/\/+$/, '') : `http://${requestHost(req)}:${config.CONTENT_PORT}`;
+}
+// A game's details: from My games if saved, otherwise from the catalogue.
+async function lookup(id) {
+  const g = games.get(id);
+  if (g) return { meta: g.meta, g };
+  const meta = await fp.game(id);
+  return meta ? { meta, g: null } : null;
+}
+
+// ---------- The app's pages (WEB_PORT) ----------
+
+async function appRoutes(req, res, url) {
+  const p = url.pathname;
+  const csrf = util.csrfToken(req, res);
+  const done = DONE[url.searchParams.get('done')] || [];
+
+  if (req.method === 'GET' && STATIC[p]) {
+    return send(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), { 'Content-Type': STATIC[p], 'Cache-Control': 'no-cache' });
+  }
+  if (p === '/health') return send(res, 200, 'ok\n', { 'Content-Type': 'text/plain' });
+
+  // Every form post must carry the CSRF token.
+  let form = {};
+  if (req.method === 'POST') {
+    form = await util.readForm(req);
+    if (!util.csrfOk(req, form.csrf)) return send(res, 403, 'This form has expired. Go back, reload the page and try again.\n', { 'Content-Type': 'text/plain; charset=utf-8' });
+  }
+
+  // Home.
+  if (req.method === 'GET' && p === '/') {
+    const recent = games.list().filter((g) => g.status === 'ready')
+      .sort((a, b) => String(b.lastPlayed || b.savedAt).localeCompare(String(a.lastPlayed || a.savedAt))).slice(0, 8);
+    let newest = [];
+    let error = '';
+    try {
+      const [flash, html5] = await Promise.all([
+        fp.search({ platform: 'Flash', sort: 'dateAdded', dir: 'desc', limit: 10 }),
+        fp.search({ platform: 'HTML5', sort: 'dateAdded', dir: 'desc', limit: 10 }),
+      ]);
+      newest = [...flash.games, ...html5.games].sort((a, b) => String(b.dateAdded).localeCompare(String(a.dateAdded)));
+    } catch (e) { error = `Couldn't reach the Flashpoint catalogue: ${e.message}`; }
+    return html(res, views.homePage({ csrf, recent, newest, games: store.load().games, error, flashMsg: done[0], flashKind: done[1] }));
+  }
+
+  // Search results, and the "Surprise me" random picks.
+  if (req.method === 'GET' && (p === '/browse' || p === '/random')) {
+    const search = {
+      q: (url.searchParams.get('q') || '').slice(0, 200),
+      platform: views.PLATFORMS.includes(url.searchParams.get('platform')) ? url.searchParams.get('platform') : '',
+      sort: Object.hasOwn(views.SORTS, url.searchParams.get('sort') || '') ? url.searchParams.get('sort') || '' : '',
+      random: p === '/random',
+    };
+    // Dates read best newest-first; names A to Z.
+    search.dir = ['dateAdded', 'releaseDate'].includes(search.sort) ? 'desc' : 'asc';
+    if (search.random) search.active = 'random';
+    else if (!search.q && search.sort === 'dateAdded' && search.platform === 'Flash') search.active = 'flash';
+    else if (!search.q && search.sort === 'dateAdded' && search.platform === 'HTML5') search.active = 'html5';
+    let result = null;
+    let error = '';
+    try {
+      result = await fp.search({ ...search, page: url.searchParams.get('page') || 1, limit: search.random ? 20 : undefined });
+    } catch (e) { error = `Couldn't reach the Flashpoint catalogue: ${e.message}`; }
+    const title = search.random ? 'Some games picked at random' : search.active === 'flash' ? 'Newest Flash games' : search.active === 'html5' ? 'Newest HTML5 games' : '';
+    return html(res, views.browsePage({ csrf, search, result, games: store.load().games, error, title }));
+  }
+
+  // One game: /game/<id>, and its actions /game/<id>/<action>.
+  let m = /^\/game\/([0-9a-f-]{36})(?:\/(save|play|remove|retry))?$/.exec(p);
+  if (m && isUuid(m[1])) {
+    const [, id, action] = m;
+    if (req.method === 'GET' && !action) {
+      let found;
+      try { found = await lookup(id); } catch (e) { return html(res, views.errorPage({ csrf, title: 'Not available', message: `Couldn't reach the Flashpoint catalogue: ${e.message}` }), 502); }
+      if (!found) return html(res, views.errorPage({ csrf, title: 'Not found', message: 'Flashpoint has no game with that id.' }), 404);
+      return html(res, views.gamePage({ csrf, ...found, flashMsg: done[0], flashKind: done[1] }));
+    }
+    if (req.method === 'POST' && (action === 'save' || action === 'play')) {
+      const found = await lookup(id);
+      if (!found) return redirect(res, '/');
+      if (!found.g || found.g.status === 'error') games.save(found.meta);
+      return redirect(res, action === 'play' ? `/play/${id}` : `/game/${id}?done=saving`);
+    }
+    if (req.method === 'POST' && action === 'remove') { games.remove(id); return redirect(res, '/library?done=removed'); }
+    if (req.method === 'POST' && action === 'retry') { games.retry(id); return redirect(res, form.back === 'play' ? `/play/${id}` : `/game/${id}?done=retrying`); }
+  }
+
+  // The player page.
+  m = /^\/play\/([0-9a-f-]{36})$/.exec(p);
+  if (req.method === 'GET' && m && isUuid(m[1])) {
+    const id = m[1];
+    const g = games.get(id);
+    if (!g) return redirect(res, `/game/${id}`);           // not saved yet: the game page has the Play button
+    const how = fp.playable(g.meta);
+    if (!how) return redirect(res, `/game/${id}`);
+    if (g.status === 'ready') games.markPlayed(id);
+    let frameUrl = `${contentBase(req)}/play/${id}`;
+    if (how === 'html') {
+      const u = new URL(g.meta.launchUrl);
+      frameUrl = `${contentBase(req)}/c/${id}/${u.hostname}${u.pathname}${u.search}`;
+    }
+    return html(res, views.playPage({ csrf, meta: g.meta, g, frameUrl }));
+  }
+
+  // My games.
+  if (req.method === 'GET' && p === '/library') {
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const list = games.list().filter((g) => !q || `${g.meta.title} ${g.meta.developer} ${g.meta.alternateTitles}`.toLowerCase().includes(q));
+    return html(res, views.libraryPage({ csrf, list, usage: games.usage(), q, flashMsg: done[0], flashKind: done[1] }));
+  }
+
+  // Settings.
+  if (p === '/settings' && req.method === 'GET') {
+    return html(res, views.settingsPage({ csrf, settings: store.load().settings, ruffle: { version: ruffle.version(), error: ruffleState.error }, usage: games.usage(), flashMsg: done[0], flashKind: done[1] }));
+  }
+  if (p === '/settings' && req.method === 'POST') {
+    store.update((s) => {
+      const n = Number(form.pageSize);
+      if ([20, 40, 60, 100].includes(n)) s.settings.pageSize = n;
+      s.settings.showNsfw = form.showNsfw === '1';
+    });
+    return redirect(res, '/settings?done=settings');
+  }
+  if (p === '/settings/ruffle' && req.method === 'POST') {
+    try { await ruffle.install(); ruffleState.error = ''; } catch (e) { ruffleState.error = `Couldn't update Ruffle: ${e.message}`; return redirect(res, '/settings'); }
+    return redirect(res, '/settings?done=ruffle');
+  }
+
+  // Help.
+  if (req.method === 'GET' && p === '/about') return html(res, views.aboutPage({ csrf }));
+
+  // Pictures, through our cache: /img/logo/<id> and /img/shot/<id>.
+  m = /^\/img\/(logo|shot)\/([0-9a-f-]{36})$/.exec(p);
+  if (req.method === 'GET' && m) {
+    const file = await games.image(m[1], m[2]);
+    if (!file) return send(res, 302, '', { Location: '/icon.svg' });   // no picture: show our logo instead
+    return send(res, 200, fs.readFileSync(file), { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' });
+  }
+
+  // Progress for the bars on the page: /api/progress?ids=a,b,c
+  if (req.method === 'GET' && p === '/api/progress') {
+    const ids = String(url.searchParams.get('ids') || '').split(',').filter(isUuid).slice(0, 200);
+    const out = {};
+    for (const id of ids) {
+      const g = games.get(id);
+      out[id] = g ? { status: g.status, progress: g.progress || 0, error: g.error || '' } : { status: 'none' };
+    }
+    return json(res, out);
+  }
+
+  return html(res, views.errorPage({ csrf, title: 'Not found', message: 'There\u2019s no page at this address.' }), 404);
+}
+
+// ---------- Games, Ruffle and the player (CONTENT_PORT) ----------
+
+// File types for game files, by extension.
+const TYPES = {
+  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css',
+  json: 'application/json', xml: 'text/xml', txt: 'text/plain', swf: 'application/x-shockwave-flash', wasm: 'application/wasm',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', ico: 'image/x-icon', webp: 'image/webp', bmp: 'image/bmp',
+  mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', flv: 'video/x-flv',
+  woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', unity3d: 'application/vnd.unity', dcr: 'application/x-director',
+};
+const typeOf = (name) => TYPES[(String(name).split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+
+// Keep only bytes start..end (inclusive) of a stream: for "Range" requests on
+// files read out of a ZIP, which can't seek.
+function slice(start, end) {
+  let pos = 0;
+  return new Transform({
+    transform(chunk, _enc, done) {
+      const from = Math.max(0, start - pos);
+      const to = Math.min(chunk.length, end - pos + 1);
+      pos += chunk.length;
+      done(null, from < to ? chunk.subarray(from, to) : undefined);
+    },
+  });
+}
+
+// The page that runs a Flash game: Ruffle fills the window; public/player.js
+// tells it where the game is and points its requests at this server.
+function playerHtml(meta) {
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>${esc(meta.title)}</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#player{width:100%;height:100%}#player p{color:#fff;font:14px sans-serif;padding:20px}</style>
+</head><body>
+<div id="player" data-id="${esc(meta.id)}" data-launch="${esc(meta.launchUrl)}"></div>
+<script src="/player.js"></script>
+<script src="/ruffle/ruffle.js"></script>
+</body></html>`;
+}
+
+// Send a response without the app's security headers: games must be allowed
+// to be framed by the app's pages and to run WebAssembly (Ruffle) and old scripts.
+function raw(res, status, body, headers = {}) {
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+async function contentRoutes(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return raw(res, 405, '', { Allow: 'GET, HEAD' });
+  const p = url.pathname;
+
+  // The player page and its script.
+  let m = /^\/play\/([0-9a-f-]{36})$/.exec(p);
+  if (m) {
+    const g = games.get(m[1]);
+    if (!g || g.status !== 'ready') return raw(res, 404, 'This game isn\'t saved on this server.\n', { 'Content-Type': 'text/plain' });
+    if (!ruffle.version()) return raw(res, 503, '<p style="font:14px sans-serif">Ruffle is still being installed. Try again in a minute.</p>', { 'Content-Type': 'text/html' });
+    return raw(res, 200, playerHtml(g.meta), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  }
+  if (p === '/player.js') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, 'player.js')), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+
+  // Ruffle's files: /ruffle/<name>
+  m = /^\/ruffle\/([A-Za-z0-9._-]+)$/.exec(p);
+  if (m) {
+    const file = ruffle.file(m[1]);
+    if (!file) return raw(res, 404, '', {});
+    return raw(res, 200, fs.readFileSync(file), { 'Content-Type': typeOf(file), 'Cache-Control': 'max-age=3600' });
+  }
+
+  // A game's files: /c/<id>/<original host>/<original path>
+  m = /^\/c\/([0-9a-f-]{36})\/([^/]+)(\/.*)$/.exec(p);
+  if (m && isUuid(m[1])) {
+    const [, id, host, rest] = m;
+    const found = await games.resolve(id, host.toLowerCase(), rest);
+    if (!found) return raw(res, 404, 'Not found\n', { 'Content-Type': 'text/plain' });
+    const headers = { 'Content-Type': typeOf(found.name), 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
+    let start = 0;
+    let end = found.size - 1;
+    let status = 200;
+    const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (r && (r[1] || r[2]) && found.size > 0) {
+      if (r[1]) { start = Number(r[1]); if (r[2]) end = Math.min(Number(r[2]), end); } else start = Math.max(0, found.size - Number(r[2]));
+      if (start > end) return raw(res, 416, '', { 'Content-Range': `bytes */${found.size}` });
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${found.size}`;
+    }
+    headers['Content-Length'] = String(Math.max(0, end - start + 1));
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') return res.end();
+    const src = found.open();
+    src.on('error', () => res.destroy());
+    (status === 206 ? src.pipe(slice(start, end)) : src).pipe(res);
+    return undefined;
+  }
+  return raw(res, 404, 'Not found\n', { 'Content-Type': 'text/plain' });
+}
+
+// ---------- Start ----------
+
+// Wrap a route handler: refuse outsiders, catch errors.
+function serve(handler) {
+  return async (req, res) => {
+    if (!config.ALLOW_PUBLIC && !util.isPrivate(util.clientIp(req))) {
+      return send(res, 403, 'Rosings Arcade only answers devices on your home network or VPN.\n', { 'Content-Type': 'text/plain' });
+    }
+    try {
+      await handler(req, res, new URL(req.url, 'http://localhost'));
+    } catch (e) {
+      console.error(new Date().toISOString(), req.method, req.url, e);
+      if (!res.headersSent) send(res, e.status || 500, 'Something went wrong. Try again.\n', { 'Content-Type': 'text/plain' });
+      else res.destroy();
+    }
+  };
+}
+
+games.startup();
+// Install Ruffle on first start (in the background; the pages work meanwhile).
+if (!ruffle.version()) ruffle.install().catch((e) => { ruffleState.error = `Couldn't install Ruffle: ${e.message}`; console.error(ruffleState.error); });
+process.on('SIGTERM', () => { store.save(); process.exit(0); });
+
+http.createServer(serve(appRoutes)).listen(config.WEB_PORT, () => console.log(`${config.APP_NAME}: pages on port ${config.WEB_PORT}`));
+http.createServer(serve(contentRoutes)).listen(config.CONTENT_PORT, () => console.log(`${config.APP_NAME}: games on port ${config.CONTENT_PORT}`));

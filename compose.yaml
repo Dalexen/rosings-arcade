@@ -1,0 +1,22 @@
+# =============================================================================
+# Rosings Arcade with Docker Compose.
+#   docker compose up -d      then open http://<this server>:8087
+#
+# Both ports must be reachable from your browser: 8087 for the pages and
+# 8089 for the games. Keep them on your home network (or a VPN such as
+# Tailscale); don't forward them from your router.
+# =============================================================================
+services:
+  rosings:
+    build: .
+    container_name: rosings-arcade
+    restart: unless-stopped
+    ports:
+      - "8087:8087"               # the pages
+      - "8089:8089"               # the games (must be the same number inside and out, or set CONTENT_URL)
+    environment:
+      TZ: UTC
+      # Set to "true" only if you put the app behind your own sign-in (it has none):
+      # ALLOW_PUBLIC: "false"
+    volumes:
+      - ./data:/data              # saved games, pictures, Ruffle, settings

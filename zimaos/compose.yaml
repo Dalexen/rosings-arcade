@@ -1,0 +1,65 @@
+# =============================================================================
+# Rosings Arcade for ZimaOS / CasaOS.
+# In the dashboard: App Store › Custom install (the "+" button) › Import, paste
+# this file, Install. The app downloads its own code from GitHub the first
+# time it starts, and Ruffle (the Flash player) from npm.
+#   Saved games, pictures and settings:  /DATA/AppData/rosings/data
+# Open it from the dashboard tile, or http://<server>:8087
+# =============================================================================
+name: rosings
+services:
+  rosings:
+    container_name: rosings-arcade
+    image: node:22-alpine
+    working_dir: /app
+    restart: unless-stopped
+    # Install (or update) the app code from the GitHub release, then start it.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        # The version to install. Written out in full on each line below, because ZimaOS
+        # expands "$" variables in this command a second time, which would blank them.
+        if [ "$$(cat /app/VERSION 2>/dev/null)" != "1.0.0" ]; then
+          echo "Installing Rosings Arcade 1.0.0"
+          rm -rf /tmp/ra && mkdir -p /tmp/ra
+          wget -qO- "https://github.com/Dalexen/rosings-arcade/archive/refs/tags/v1.0.0.tar.gz" | tar xz -C /tmp/ra
+          rm -rf /app/* && cp -r /tmp/ra/*/app/. /app/ && echo "1.0.0" > /app/VERSION
+        fi
+        exec node server.js
+    ports:
+      - target: 8087              # the pages
+        published: "8087"
+        protocol: tcp
+      - target: 8089              # the games (same number inside and out)
+        published: "8089"
+        protocol: tcp
+    environment:
+      TZ: UTC
+    volumes:
+      - type: bind
+        source: /DATA/AppData/rosings/app
+        target: /app
+      - type: bind
+        source: /DATA/AppData/rosings/data
+        target: /data
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: rosings
+  author: Rosings Arcade contributors
+  developer: Rosings Arcade contributors
+  category: Entertainment
+  title:
+    en_us: Rosings Arcade
+  tagline:
+    en_us: Browse, save and play Flashpoint web games in your browser
+  description:
+    en_us: Search the Flashpoint Archive's 200,000+ preserved web games and animations, save them to your server, and play Flash (with Ruffle) and HTML5 games right in the browser.
+  icon: https://raw.githubusercontent.com/Dalexen/rosings-arcade/main/app/public/icon.svg
+  scheme: http
+  port_map: "8087"
+  index: /

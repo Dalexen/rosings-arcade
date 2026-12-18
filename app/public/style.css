@@ -1,0 +1,69 @@
+/* ===========================================================================
+   style.css — Rosings Arcade's own additions to the shared Classic Live theme
+   (classic.css). Names start with "ra-".
+   =========================================================================== */
+
+/* Forms that are just one button sit in line with other buttons. */
+.ra-inline { display: inline; }
+
+/* The search box in the toolbar: text box, two drop-downs and a button. */
+.ra-search { display: flex; align-items: center; gap: 6px; flex: 1; max-width: 760px; }
+.ra-search input[type=search] { flex: 1; min-width: 120px; }
+.ra-search select { width: auto; }
+
+/* Game logos in lists: a fixed box, the picture fitted inside it. */
+.ra-thumb { display: block; width: 96px; height: 54px; border: 1px solid #c9d8ea; border-radius: 3px;
+  background: linear-gradient(to bottom, #fbfdff, #eef3f9); overflow: hidden; }
+.ra-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ra-thumb-cell { width: 100px; }
+.ra-games td:nth-child(2) { width: 100%; }
+.ra-tags { color: #5f7189; }
+.ra-error { color: var(--cl-bad); }
+
+/* A download in progress: bar with the percentage under it. */
+.ra-busy { min-width: 140px; }
+.ra-busy .cl-small { display: block; margin-top: 2px; }
+
+/* Page links under results. */
+.ra-pager { display: flex; align-items: center; gap: 12px; justify-content: center; margin: 4px 0 14px; }
+
+/* "Jump back in": a row of tiles for recently played games. */
+.ra-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.ra-tile { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid transparent; border-radius: 4px; color: var(--cl-text); }
+.ra-tile:hover { text-decoration: none; background: linear-gradient(to bottom, #f4f9fe, #e4effb); border-color: #b9d1ee; }
+.ra-tile-img { display: block; height: 84px; border: 1px solid #c9d8ea; border-radius: 3px; background: #f3f7fb; overflow: hidden; }
+.ra-tile-img img { width: 100%; height: 100%; object-fit: contain; }
+.ra-tile-name { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* One game's page: pictures and buttons on the left, details on the right. */
+.ra-game { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 16px; align-items: start; }
+.ra-game-pics { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.ra-logo { max-width: 100%; max-height: 120px; }
+.ra-shot { max-width: 100%; max-height: 420px; border: 1px solid #c9d8ea; }
+.ra-desc { white-space: normal; line-height: 1.5; }
+.ra-actions { margin: 12px 0 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+.ra-facts th { width: 34%; text-align: left; vertical-align: top; background: none; border-right: 0; font-weight: bold; color: #34495e; }
+.ra-facts td, .ra-facts th { font-size: 12px; }
+/* The "Find in my games" box: text box and button on one line. */
+.ra-filter { padding-bottom: 6px; }
+.ra-filter form { display: flex; gap: 6px; max-width: 440px; }
+
+/* The player: a 4:3 stage that fills the width, up to the window height. */
+.ra-player-title { display: flex; align-items: center; gap: 8px; }
+.ra-player-title > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ra-player-tools { display: flex; gap: 4px; font-weight: normal; }
+.ra-stage { background: #000; }
+.ra-stage iframe { display: block; width: 100%; height: min(75vw, calc(100vh - 210px)); min-height: 360px; border: 0; }
+.ra-wait { max-width: 520px; }
+
+/* Narrower windows: one column on game pages; lists drop the Platform column
+   (it's repeated under the title) and use smaller pictures. */
+@media (max-width: 900px) {
+  .ra-game { grid-template-columns: 1fr; }
+  .ra-search select { display: none; }
+  .ra-games th.ra-col-platform, .ra-games td.ra-col-platform { display: none; }
+  .ra-thumb { width: 64px; height: 36px; }
+  .ra-thumb-cell { width: 68px; }
+  .ra-busy { min-width: 90px; }
+  .ra-busy .cl-progress { min-width: 80px; }
+}
