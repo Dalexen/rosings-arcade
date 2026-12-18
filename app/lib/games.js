@@ -62,7 +62,7 @@ async function fetchToFile(url, dest, { signal, sha256, maxBytes, onProgress } =
     const why = e.cause ? (e.cause.code || e.cause.message || String(e.cause)) : e.message;
     throw Object.assign(new Error(`Couldn't reach ${new URL(url).host} (${why}).`), { unavailable: true });
   }
-  if (res.status === 404) throw Object.assign(new Error('Flashpoint\'s server doesn\'t have this file.'), { notFound: true });
+  if (res.status === 404) throw Object.assign(new Error(`${new URL(url).host} doesn't have this file.`), { notFound: true });
   // 5xx means the server itself is having trouble (marked so a fallback can be tried).
   if (!res.ok || !res.body) throw Object.assign(new Error(`Download failed (the server answered ${res.status}).`), { unavailable: res.status >= 500 });
   const total = Number(res.headers.get('content-length')) || 0;
@@ -95,6 +95,24 @@ async function fetchToFile(url, dest, { signal, sha256, maxBytes, onProgress } =
   }
   fs.renameSync(part, dest);
   return { size: received, sha256: digest };
+}
+
+// fetchToFile from the first of several servers that works. A server that
+// can't be reached, or doesn't have the file, makes it try the next one.
+// If every server fails, the error says what happened with each.
+async function fetchFromAny(urls, dest, opts = {}) {
+  const errors = [];
+  for (const url of urls) {
+    try {
+      return await fetchToFile(url, dest, opts);
+    } catch (e) {
+      if ((opts.signal && opts.signal.aborted) || !(e.notFound || e.unavailable)) throw e; // a real failure: stop
+      errors.push(e);
+    }
+  }
+  if (errors.every((e) => e.notFound)) throw Object.assign(new Error('Flashpoint\'s servers don\'t have this file.'), { notFound: true });
+  const hosts = urls.map((u) => new URL(u).host).join(', ');
+  throw Object.assign(new Error(`Couldn't download from Flashpoint (${hosts}): ${errors.map((e) => e.message).join(' ')}`), { unavailable: true });
 }
 
 // Free space on the disk holding `dir`, in bytes (Infinity if unknown).
@@ -135,7 +153,7 @@ async function downloadOne(id) {
     if (meta.zip) {
       if (freeSpace(GAMES_DIR) < meta.zip.size + 200e6) throw new Error(`Not enough free disk space (this game needs ${fmtSize(meta.zip.size)}).`);
       try {
-        const done = await fetchToFile(fp.zipUrl(meta), zipPath(id), {
+        const done = await fetchFromAny(fp.zipUrls(meta), zipPath(id), {
           signal: ac.signal,
           sha256: meta.zip.sha256,
           onProgress: (got, total) => patch(id, { received: got, progress: Math.floor((got / (total || meta.zip.size || got)) * 100) }),
@@ -163,7 +181,7 @@ async function downloadOne(id) {
       }
       if (!f) throw packageError || new Error('Flashpoint\'s server doesn\'t have the files for this game.');
       size = fs.statSync(f).size;
-      if (packageError) note = 'Flashpoint\'s game-package server couldn\'t be reached, so this game is using its older file server instead. If the game doesn\'t work, remove it and save it again later.';
+      if (packageError) note = 'Flashpoint\'s game-package servers couldn\'t be reached, so this game is using its older file server instead. If the game doesn\'t work, press "Download again".';
     }
     patch(id, { status: 'ready', progress: 100, received: size, size, note, finishedAt: new Date().toISOString() });
   } catch (e) {
@@ -179,6 +197,7 @@ async function downloadOne(id) {
 // Add a game (catalogue record from flashpoint.js) and start downloading it.
 function save(meta) {
   if (!isUuid(meta.id)) throw new Error('Not a Flashpoint game id.');
+  if (fp.isAdult(meta)) throw new Error('Adults-only games aren\'t available here.');
   const existing = get(meta.id);
   if (existing && existing.status !== 'error') return existing;
   store.update((s) => {
@@ -255,8 +274,8 @@ async function legacyFetch(id, host, pathname, signal) {
   const key = `${host}/${segs.join('/')}`.toLowerCase();
   if (Date.now() - (misses.get(key) || 0) < 10 * 60e3) return null;
   if (inflight.has(dest)) return inflight.get(dest);
-  const url = config.FP_LEGACY + host.toLowerCase() + '/' + segs.map(encodeURIComponent).join('/');
-  const job = fetchToFile(url, dest, { maxBytes: LEGACY_MAX, signal })
+  const urls = config.FP_LEGACY.map((base) => base + host.toLowerCase() + '/' + segs.map(encodeURIComponent).join('/'));
+  const job = fetchFromAny(urls, dest, { maxBytes: LEGACY_MAX, signal })
     .then(() => dest)
     .catch((e) => { if (e.notFound) { misses.set(key, Date.now()); return null; } throw e; })
     .finally(() => inflight.delete(dest));
@@ -310,8 +329,8 @@ async function image(kind, id) {
   if (Date.now() - (imageMisses.get(file) || 0) < 24 * 3600e3) return null;
   if (inflight.has(file)) return inflight.get(file);
   const folder = kind === 'logo' ? 'Logos' : 'Screenshots';
-  const url = `${config.FP_IMAGES}${folder}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.png?type=jpg`;
-  const job = fetchToFile(url, file, { maxBytes: 10e6, signal: AbortSignal.timeout(20000) })
+  const urls = config.FP_IMAGES.map((base) => `${base}${folder}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.png?type=jpg`);
+  const job = fetchFromAny(urls, file, { maxBytes: 10e6, signal: AbortSignal.timeout(30000) })
     .then(() => file)
     .catch(() => { imageMisses.set(file, Date.now()); return null; })
     .finally(() => inflight.delete(file));
@@ -335,12 +354,24 @@ function pruneImages() {
 
 // After a restart: downloads that were waiting or running start again, and
 // half-written files are cleared away.
+// Also: adults-only games saved by an older version are deleted, and
+// downloads that failed only because a server couldn't be reached (such as
+// the old download.unstable.life) are tried again, as are games that fell
+// back to the older file server for the same reason.
 function startup() {
   fs.mkdirSync(GAMES_DIR, { recursive: true });
   for (const f of fs.readdirSync(GAMES_DIR)) if (f.endsWith('.part')) fs.rmSync(path.join(GAMES_DIR, f), { force: true });
+  let removed = 0;
   for (const g of list()) {
-    if (g.status === 'queued' || g.status === 'downloading') { patch(g.id, { status: 'queued' }); enqueue(g.id); }
+    if (fp.isAdult(g.meta)) { remove(g.id); removed += 1; continue; }
+    const serverTrouble = /couldn.t (reach|download)|server answered 5/i.test(g.error || '');
+    const fellBack = g.status === 'ready' && g.meta.zip && !fs.existsSync(zipPath(g.id)) && /package server/i.test(g.note || '');
+    if (g.status === 'queued' || g.status === 'downloading' || (g.status === 'error' && serverTrouble) || fellBack) {
+      patch(g.id, { status: 'queued', error: '', note: '' });
+      enqueue(g.id);
+    }
   }
+  if (removed) console.log(`Removed ${removed} adults-only game(s) from My games.`);
   pruneImages();
   setInterval(pruneImages, 3600e3).unref();
 }

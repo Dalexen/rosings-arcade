@@ -10,15 +10,20 @@ const icons = require('./icons');
 const config = require('./config');
 const fp = require('./flashpoint');
 
-const BRAND = config.APP_NAME;            // "Rosings Arcade"
+const BRAND = config.APP_NAME;            // "Arcade" (Rosings is only the codename)
 const LOGO = icons.logo('arcade');        // the glossy orange joystick orb
 
-// The platforms offered in the search box (Flashpoint has a few dozen; these are the common ones).
+// The platforms offered in the search box. "playable" (the default) = Flash and
+// HTML5, the ones that play in a browser here; "all" = every platform.
 const PLATFORMS = ['Flash', 'HTML5', 'Shockwave', 'Unity', 'Java', 'Silverlight', '3D Groove GX', 'ActiveX', 'VRML'];
+const PLATFORM_CHOICES = { playable: 'Plays here (Flash & HTML5)', all: 'All platforms', ...Object.fromEntries(PLATFORMS.map((p) => [p, p])) };
 // The orders offered in the search box.
-const SORTS = { '': 'Best match', title: 'Title', dateAdded: 'Newest in Flashpoint', releaseDate: 'Release date', developer: 'Developer' };
+const SORTS = { '': 'Best match', title: 'Title A\u2013Z', dateAdded: 'Newest in Flashpoint', releaseDate: 'Release date', developer: 'Developer' };
+// Games or animations.
+const TYPES = { '': 'Games & animations', games: 'Games only', animations: 'Animations only' };
+const GENRES = fp.GENRES;
 
-// Logo + name, with the second word smaller ("Rosings <small>Arcade</small>").
+// Logo + name; a two-word name shows its second word smaller.
 function brandHtml() {
   const [first, ...rest] = BRAND.split(' ');
   return `${LOGO}<span>${esc(first)}${rest.length ? ` <small>${esc(rest.join(' '))}</small>` : ''}</span>`;
@@ -71,12 +76,15 @@ function shell(title, active, inner, csrf, { search = {} } = {}) {
 <div class="cl-app" data-csrf="${esc(csrf)}">
   <header class="cl-header">
     <a class="cl-brand" href="/">${brandHtml()}</a>
-    <div class="cl-header-links"><a href="/about">Help</a></div>
+    <div class="cl-header-links"><!--signin--><a href="/about">Help</a></div>
   </header>
   <div class="cl-toolbar">
     <form class="ra-search" method="get" action="/browse" role="search">
-      <input class="cl-input" type="search" name="q" value="${esc(search.q || '')}" placeholder="Search more than 200,000 games and animations" aria-label="Search">
-      <select class="cl-input" name="platform" aria-label="Platform">${opt('', 'All platforms', search.platform || '')}${PLATFORMS.map((p) => opt(p, p, search.platform || '')).join('')}</select>
+      <input class="cl-input" type="search" name="q" value="${esc(search.q || '')}" placeholder="Search 200,000 games and animations" aria-label="Search" list="ra-suggest" autocomplete="off" data-suggest>
+      <datalist id="ra-suggest"></datalist>
+      <select class="cl-input" name="platform" aria-label="Platform">${Object.entries(PLATFORM_CHOICES).map(([v, l]) => opt(v, l, search.platform || 'playable')).join('')}</select>
+      <select class="cl-input" name="genre" aria-label="Genre">${opt('', 'Any genre', search.genre || '')}${GENRES.map((g) => opt(g, g, search.genre || '')).join('')}</select>
+      <select class="cl-input" name="type" aria-label="Type">${Object.entries(TYPES).map(([v, l]) => opt(v, l, search.type || '')).join('')}</select>
       <select class="cl-input" name="sort" aria-label="Order">${Object.entries(SORTS).map(([v, l]) => opt(v, l, search.sort || '')).join('')}</select>
       <button class="cl-tool cl-strong" type="submit">${icons.svg('search')}<span class="cl-label">Search</span></button>
     </form>
@@ -195,15 +203,18 @@ ${flash(flashMsg, flashKind)}
 
 // Search results.
 function browsePage({ csrf, search, result, games, error, title }) {
-  const s = { q: search.q || '', platform: search.platform || '', sort: search.sort || '', dir: search.dir || '' };
+  // The search, as link parameters for the page links (empty ones left out).
+  const s = { q: search.q || '', platform: search.platform && search.platform !== 'playable' ? search.platform : '', genre: search.genre || '', type: search.type || '', sort: search.sort || '' };
   for (const k of Object.keys(s)) if (!s[k]) delete s[k];
-  const heading = title || (search.q ? `Results for \u201c${search.q}\u201d` : 'All games');
+  const heading = title || (search.q ? `Results for \u201c${search.q}\u201d` : search.genre ? `${search.genre} games` : 'All games');
+  const count = result ? (search.q ? `${result.total.toLocaleString('en-US')} best matches` : `${result.total.toLocaleString('en-US')} found`) : '';
   return shell(heading, search.active || 'browse', `
 ${error ? flash(error, 'error') : ''}
 <div class="cl-box">
-  <div class="cl-box-title">${esc(heading)}${result ? ` <span class="cl-muted">&middot; ${result.total.toLocaleString('en-US')} found</span>` : ''}</div>
+  <div class="cl-box-title">${esc(heading)}${count ? ` <span class="cl-muted">&middot; ${count}</span>` : ''}</div>
+  ${result && result.capped ? '<div class="cl-box-body cl-small cl-muted">Lots of games match. The best matches are shown first; add another word, or pick a genre, to narrow it down.</div>' : ''}
   ${result && result.games.length ? gameTable(result.games, games, csrf)
-    : `<div class="cl-box-body"><p>${error ? 'Try again in a moment.' : 'Nothing matched. Try fewer words, or another platform.'}</p></div>`}
+    : `<div class="cl-box-body"><p>${error ? 'Try again in a moment.' : `Nothing matched. Check the spelling, try fewer words${search.platform !== 'all' ? ', or choose <b>All platforms</b>' : ''}.`}</p></div>`}
 </div>
 ${result && !search.random ? pager(s, result.page, result.pages) : ''}
 ${search.random ? '<p><a class="cl-btn" href="/random">Show me some more</a></p>' : ''}`, csrf, { search });
@@ -222,7 +233,7 @@ function gamePage({ csrf, meta, g, flashMsg, flashKind }) {
   return shell(meta.title, 'browse', `
 ${flash(flashMsg, flashKind)}
 ${g && g.status === 'error' ? flash(g.error, 'error') : ''}
-${g && g.status === 'ready' && g.note ? flash(g.note, 'warn') : ''}
+${g && g.status === 'ready' && g.note ? flash(g.note, 'warn') + postButton(`/game/${meta.id}/retry`, csrf, 'Download again', { icon: 'refresh' }) : ''}
 ${!how ? flash(`${meta.platform || 'This platform'} can't run in today's web browsers. You can still save this game here, and play it on a PC with the Flashpoint launcher.`, 'warn') : ''}
 <div class="ra-game">
   <div class="cl-box ra-game-main">
@@ -331,9 +342,7 @@ ${flash(flashMsg, flashKind)}
   <form method="post" action="/settings">
     <input type="hidden" name="csrf" value="${esc(csrf)}">
     <label class="cl-field"><span>Results per page:</span><select name="pageSize">${[20, 40, 60, 100].map(size).join('')}</select></label>
-    <div class="cl-field"><span>Content:</span><div class="cl-radio">
-      <label><input type="checkbox" name="showNsfw" value="1"${settings.showNsfw ? ' checked' : ''}> Include games Flashpoint marks as adults-only</label>
-    </div></div>
+    <p class="cl-small cl-muted">Adults-only games are never shown or saved here.</p>
     <p><button class="cl-btn cl-btn-primary" type="submit">Save</button></p>
   </form>
   </div>
@@ -386,7 +395,7 @@ function aboutPage({ csrf }) {
 <div class="cl-box">
   <div class="cl-box-title">Thanks</div>
   <div class="cl-box-body">
-    <p>The games, pictures and descriptions come from <a href="https://flashpointarchive.org/" target="_blank" rel="noopener noreferrer">Flashpoint Archive</a>, a volunteer project preserving web games and animations. Please consider supporting them. Flash games are played with <a href="https://ruffle.rs/" target="_blank" rel="noopener noreferrer">Ruffle</a> (MIT / Apache-2.0). Rosings Arcade is an independent open-source project and isn&rsquo;t made by either.</p>
+    <p>The games, pictures and descriptions come from <a href="https://flashpointarchive.org/" target="_blank" rel="noopener noreferrer">Flashpoint Archive</a>, a volunteer project preserving web games and animations. Please consider supporting them. Flash games are played with <a href="https://ruffle.rs/" target="_blank" rel="noopener noreferrer">Ruffle</a> (MIT / Apache-2.0). This Arcade app is an independent open-source project and isn&rsquo;t made by either.</p>
   </div>
 </div>`, csrf);
 }
@@ -396,4 +405,17 @@ function errorPage({ csrf, title, message }) {
   return shell(title, '', `${flash(message, 'error')}<p><a href="/">Back to the arcade</a></p>`, csrf);
 }
 
-module.exports = { homePage, browsePage, gamePage, playPage, libraryPage, settingsPage, aboutPage, errorPage, PLATFORMS, SORTS };
+// The sign-in page design, used by lib/signin.js for its forms.
+function signinPage(title, inner) {
+  return page(title, `
+<div class="cl-signin-page">
+  <div class="cl-signin-brand">${brandHtml()}</div>
+  <div class="cl-signin-card">
+    <h1>${esc(title)}</h1>
+    <div class="cl-box-body">${inner}</div>
+  </div>
+  <div class="cl-signin-foot">Web games and animations from Flashpoint Archive &middot; ${esc(BRAND)}</div>
+</div>`);
+}
+
+module.exports = { homePage, browsePage, gamePage, playPage, libraryPage, settingsPage, aboutPage, errorPage, signinPage, PLATFORMS, PLATFORM_CHOICES, SORTS, TYPES, GENRES };

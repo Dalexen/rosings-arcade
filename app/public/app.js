@@ -3,6 +3,7 @@
      • "Are you sure?" questions on Remove buttons
      • live progress bars while games download
      • the Full screen and Restart buttons on the Play page
+     • title suggestions under the search box
    Everything works without it except the live bars (reload to update) and
    the two player buttons.
    =========================================================================== */
@@ -57,6 +58,36 @@
       .catch(function () { setTimeout(poll, 5000); });
   }
   if (busyIds().length) setTimeout(poll, 1000);
+
+  // ---- Search suggestions ----
+  // As you type in the search box, ask the server for matching titles and
+  // offer them in the box's drop-down list (a <datalist>).
+  var box = document.querySelector('[data-suggest]');
+  var list = document.getElementById('ra-suggest');
+  if (box && list && window.fetch) {
+    var timer = null;
+    var asked = '';
+    box.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var q = box.value.trim();
+        if (q.length < 2 || q === asked) return;
+        asked = q;
+        fetch('/api/suggest?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (box.value.trim() !== q) return;        // they kept typing: a newer answer is coming
+            list.textContent = '';
+            (d.titles || []).forEach(function (t) {
+              var o = document.createElement('option');
+              o.value = t.title;                       // text only: never treated as HTML
+              list.appendChild(o);
+            });
+          })
+          .catch(function () { /* suggestions are optional */ });
+      }, 300);
+    });
+  }
 
   // ---- Player buttons ----
   var frame = document.getElementById('ra-frame');

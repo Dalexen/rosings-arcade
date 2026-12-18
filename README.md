@@ -1,18 +1,20 @@
 # Rosings Arcade
 
-Browse, save and play preserved web games on your own server.
-Rosings Arcade searches the [Flashpoint Archive](https://flashpointarchive.org/)
+**Arcade** (codename Rosings): browse, save and play preserved web games on
+your own server. Arcade searches the [Flashpoint Archive](https://flashpointarchive.org/)
 (more than 200,000 web games and animations), downloads the ones you pick to
 your server, and plays Flash and HTML5 games right in the browser.
 
-- **Search** the whole Flashpoint catalogue by name, developer, tag or platform, or let it pick at random.
+- **Search** the whole Flashpoint catalogue, with suggestions as you type and the best matches first (exact titles, then titles that start with your words, then the rest; games that play here before ones that don't). Filter by platform, genre, game or animation, and sort; or let it pick at random.
+- **Family-friendly**: games Flashpoint marks as adult-only are never shown, searched or saved.
 - **Save** a game once; after that it plays from your server, even if Flashpoint is offline. Downloads are checked against Flashpoint's SHA-256.
 - **Play** Flash games with [Ruffle](https://ruffle.rs/), the open-source Flash Player, and HTML5 games directly.
 - Other platforms (Shockwave, Unity, Java…) can be saved for safekeeping and played on a PC with the Flashpoint launcher.
-- A classic late-2000s look (the "Classic Live" theme shared with [Pemberley WebMail](https://github.com/Dalexen/pemberley-webmail) and [Netherfield NetBoot](https://github.com/Dalexen/netherfield-netboot)).
+- **Sign in with WebMail**: everyone uses their [WebMail](https://github.com/Dalexen/pemberley-webmail) account; settings are for `admin` (the WebMail admin password). Without WebMail, Arcade has its own admin password.
+- A classic late-2000s look (the "Classic Live" theme shared with [WebMail](https://github.com/Dalexen/pemberley-webmail), [NetBoot](https://github.com/Dalexen/netherfield-netboot), [Podcasts](https://github.com/Dalexen/longbourn-podcasts), [Wiki](https://github.com/Dalexen/lambton-wiki) and [Network](https://github.com/Dalexen/meryton-network)).
 - Plain Node.js with no npm packages; every line is commented.
 
-Rosings Arcade is an independent project. It isn't made by, or affiliated
+Arcade is an independent project. It isn't made by, or affiliated
 with, Flashpoint Archive or Ruffle. Please consider
 [supporting Flashpoint](https://flashpointarchive.org/), whose volunteers
 preserve these games.
@@ -45,13 +47,19 @@ Open `http://<server>:8087`. Ruffle downloads itself on first start.
 
 ## Install on ZimaOS or CasaOS
 
-App Store › Custom install › **Import**, paste [zimaos/compose.yaml](zimaos/compose.yaml), Install.
+App Store › Custom install › **Import**, paste [zimaos/compose.yaml](zimaos/compose.yaml), set
+`WEBMAIL_URL` to your WebMail's address (or leave it empty), Install.
 Saved games are kept in `/DATA/AppData/rosings/data`.
 
 ## Who can use it
 
-There is no password: anyone who can reach the server can use it. So it
-**only answers home-network and VPN addresses** (192.168.x.x, 10.x.x.x,
+Everyone signs in. With `WEBMAIL_URL` set, that's their WebMail user name and
+password (Arcade asks WebMail, and remembers a hash for 30 days so it keeps
+working while WebMail is down); the administrator signs in as **admin** with
+the WebMail admin password and is the only one who can change settings.
+Without `WEBMAIL_URL`, Arcade asks for its own admin password on first visit.
+
+It also **only answers home-network and VPN addresses** (192.168.x.x, 10.x.x.x,
 172.16–31.x.x, and Tailscale's 100.64–127.x.x). To play away from home, use a
 VPN such as [Tailscale](https://tailscale.com/). Don't forward ports 8087 or
 8089 from your router.
@@ -66,8 +74,10 @@ All optional, as environment variables:
 | `CONTENT_PORT` | `8089` | Port for the games. Browsers must reach it at the same number. |
 | `CONTENT_URL` | *(automatic)* | Only if games are reached another way, e.g. through a reverse proxy: the address browsers should use. |
 | `DATA_DIR` | `/data` | Where saved games, pictures, Ruffle and settings go. |
-| `ALLOW_PUBLIC` | `false` | `true` answers any address. Only behind your own sign-in. |
-| `FP_SEARCH`, `FP_ZIPS`, `FP_LEGACY`, `FP_IMAGES` | Flashpoint's servers | Where the catalogue, game files and pictures come from. |
+| `WEBMAIL_URL` | *(empty)* | WebMail's address, to sign in with WebMail accounts. Empty: Arcade has its own admin password. |
+| `ALLOW_PUBLIC` | `false` | `true` answers any address (not recommended). |
+| `FP_SEARCH` | Flashpoint's API | Where the catalogue comes from. |
+| `FP_ZIPS`, `FP_LEGACY`, `FP_IMAGES` | Flashpoint's servers, with mirrors | Where game files and pictures come from: comma-separated lists, tried in order. |
 | `RUFFLE_META` | npm's `@ruffle-rs/ruffle` | Where Ruffle is downloaded from. |
 
 ## Documentation

@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================================
-// server.js — Rosings Arcade's two web servers.
+// server.js — Arcade's two web servers (codename Rosings).
 //
 //   WEB_PORT (8087): the pages you use — search, game pages, My games,
 //   settings — plus a little JSON for progress bars.
@@ -11,7 +11,10 @@
 //   read or click anything on the app's pages.
 //
 // Both answer only home-network and VPN (Tailscale) addresses unless
-// ALLOW_PUBLIC=true. There is no password: anyone on your network can use it.
+// ALLOW_PUBLIC=true. The pages need a sign-in with a WebMail account (see
+// lib/signin.js); everyone shares one "My games". Settings are for the
+// administrator (the WebMail admin password). The game files on CONTENT_PORT
+// need no sign-in, so games can load them.
 // ============================================================================
 const http = require('http');
 const fs = require('fs');
@@ -24,8 +27,15 @@ const fp = require('./lib/flashpoint');
 const games = require('./lib/games');
 const ruffle = require('./lib/ruffle');
 const views = require('./lib/views');
+const signin = require('./lib/signin');
 
 const { html, json, send, redirect, esc, isUuid } = util;
+
+// Sign-in with your WebMail account (any WebMail user may play).
+const auth = signin.create({
+  appName: config.APP_NAME, cookie: 'ra_session', dataDir: config.DATA_DIR, webmailUrl: config.WEBMAIL_URL,
+  page: (title, inner) => views.signinPage(title, inner),
+});
 
 // ---------- Static files ----------
 const PUBLIC = path.join(__dirname, 'public');
@@ -81,6 +91,12 @@ async function appRoutes(req, res, url) {
   }
   if (p === '/health') return send(res, 200, 'ok\n', { 'Content-Type': 'text/plain' });
 
+  // Sign in / out, then everything else needs a signed-in person.
+  if (await auth.handle(req, res, url)) return undefined;
+  const who = auth.guard(req, res, url);
+  if (!who) return undefined;
+  res.signinHeader = auth.headerHtml(who, auth.csrf(req, res));
+
   // Every form post must carry the CSRF token.
   let form = {};
   if (req.method === 'POST') {
@@ -106,21 +122,26 @@ async function appRoutes(req, res, url) {
 
   // Search results, and the "Surprise me" random picks.
   if (req.method === 'GET' && (p === '/browse' || p === '/random')) {
+    // Only values from the fixed lists are used (nothing else from the URL reaches the catalogue).
+    const pick = (name, allowed, fallback = '') => (allowed.includes(url.searchParams.get(name)) ? url.searchParams.get(name) : fallback);
     const search = {
-      q: (url.searchParams.get('q') || '').slice(0, 200),
-      platform: views.PLATFORMS.includes(url.searchParams.get('platform')) ? url.searchParams.get('platform') : '',
-      sort: Object.hasOwn(views.SORTS, url.searchParams.get('sort') || '') ? url.searchParams.get('sort') || '' : '',
+      q: (url.searchParams.get('q') || '').trim().slice(0, 200),
+      platform: pick('platform', Object.keys(views.PLATFORM_CHOICES), 'playable'),
+      genre: pick('genre', views.GENRES),
+      type: pick('type', Object.keys(views.TYPES)),
+      sort: pick('sort', Object.keys(views.SORTS)),
       random: p === '/random',
     };
-    // Dates read best newest-first; names A to Z.
-    search.dir = ['dateAdded', 'releaseDate'].includes(search.sort) ? 'desc' : 'asc';
     if (search.random) search.active = 'random';
-    else if (!search.q && search.sort === 'dateAdded' && search.platform === 'Flash') search.active = 'flash';
-    else if (!search.q && search.sort === 'dateAdded' && search.platform === 'HTML5') search.active = 'html5';
+    else if (!search.q && !search.genre && search.sort === 'dateAdded' && search.platform === 'Flash') search.active = 'flash';
+    else if (!search.q && !search.genre && search.sort === 'dateAdded' && search.platform === 'HTML5') search.active = 'html5';
     let result = null;
     let error = '';
     try {
-      result = await fp.search({ ...search, page: url.searchParams.get('page') || 1, limit: search.random ? 20 : undefined });
+      result = await fp.search({
+        query: search.q, platform: search.platform === 'all' ? '' : search.platform, tag: search.genre, type: search.type,
+        sort: search.sort, page: url.searchParams.get('page') || 1, random: search.random, limit: search.random ? 20 : undefined,
+      });
     } catch (e) { error = `Couldn't reach the Flashpoint catalogue: ${e.message}`; }
     const title = search.random ? 'Some games picked at random' : search.active === 'flash' ? 'Newest Flash games' : search.active === 'html5' ? 'Newest HTML5 games' : '';
     return html(res, views.browsePage({ csrf, search, result, games: store.load().games, error, title }));
@@ -139,7 +160,9 @@ async function appRoutes(req, res, url) {
     if (req.method === 'POST' && (action === 'save' || action === 'play')) {
       const found = await lookup(id);
       if (!found) return redirect(res, '/');
-      if (!found.g || found.g.status === 'error') games.save(found.meta);
+      try {
+        if (!found.g || found.g.status === 'error') games.save(found.meta);
+      } catch (e) { return html(res, views.errorPage({ csrf, title: 'Can\u2019t save this', message: e.message }), 400); }
       return redirect(res, action === 'play' ? `/play/${id}` : `/game/${id}?done=saving`);
     }
     if (req.method === 'POST' && action === 'remove') { games.remove(id); return redirect(res, '/library?done=removed'); }
@@ -174,11 +197,14 @@ async function appRoutes(req, res, url) {
   if (p === '/settings' && req.method === 'GET') {
     return html(res, views.settingsPage({ csrf, settings: store.load().settings, ruffle: { version: ruffle.version(), error: ruffleState.error }, usage: games.usage(), flashMsg: done[0], flashKind: done[1] }));
   }
+  // Changing settings is for the administrator.
+  if ((p === '/settings' || p === '/settings/ruffle') && req.method === 'POST' && !who.admin) {
+    return html(res, views.errorPage({ csrf, title: 'Administrator only', message: 'Only the administrator can change settings. Sign out, then sign in as admin with the WebMail admin password.' }), 403);
+  }
   if (p === '/settings' && req.method === 'POST') {
     store.update((s) => {
       const n = Number(form.pageSize);
       if ([20, 40, 60, 100].includes(n)) s.settings.pageSize = n;
-      s.settings.showNsfw = form.showNsfw === '1';
     });
     return redirect(res, '/settings?done=settings');
   }
@@ -196,6 +222,11 @@ async function appRoutes(req, res, url) {
     const file = await games.image(m[1], m[2]);
     if (!file) return send(res, 302, '', { Location: '/icon.svg' });   // no picture: show our logo instead
     return send(res, 200, fs.readFileSync(file), { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' });
+  }
+
+  // Title suggestions for the search box: /api/suggest?q=run
+  if (req.method === 'GET' && p === '/api/suggest') {
+    try { return json(res, { titles: await fp.suggest(String(url.searchParams.get('q') || '').slice(0, 100)) }); } catch { return json(res, { titles: [] }); }
   }
 
   // Progress for the bars on the page: /api/progress?ids=a,b,c
@@ -314,7 +345,7 @@ async function contentRoutes(req, res, url) {
 function serve(handler) {
   return async (req, res) => {
     if (!config.ALLOW_PUBLIC && !util.isPrivate(util.clientIp(req))) {
-      return send(res, 403, 'Rosings Arcade only answers devices on your home network or VPN.\n', { 'Content-Type': 'text/plain' });
+      return send(res, 403, `${config.APP_NAME} only answers devices on your home network or VPN.\n`, { 'Content-Type': 'text/plain' });
     }
     try {
       await handler(req, res, new URL(req.url, 'http://localhost'));

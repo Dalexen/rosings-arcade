@@ -15,7 +15,6 @@ function defaults() {
   return {
     games: {},                 // id → { meta, savedAt, status, progress, error, plays, lastPlayed, favorite }
     settings: {
-      showNsfw: false,         // include entries Flashpoint tags as adult/extreme in search results
       pageSize: 40,            // games per page when browsing
     },
   };
@@ -28,6 +27,7 @@ function load() {
   try {
     const saved = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     state = { ...d, ...saved, settings: { ...d.settings, ...(saved.settings || {}) } };
+    delete state.settings.showNsfw;   // version 1.0's "include adults-only games" setting is gone
   } catch {
     state = d;
   }

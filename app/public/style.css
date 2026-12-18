@@ -1,5 +1,5 @@
 /* ===========================================================================
-   style.css — Rosings Arcade's own additions to the shared Classic Live theme
+   style.css — Arcade's own additions (codename Rosings) to the shared Classic Live theme
    (classic.css). Names start with "ra-".
    =========================================================================== */
 
@@ -7,7 +7,7 @@
 .ra-inline { display: inline; }
 
 /* The search box in the toolbar: text box, two drop-downs and a button. */
-.ra-search { display: flex; align-items: center; gap: 6px; flex: 1; max-width: 760px; }
+.ra-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; max-width: 1100px; }
 .ra-search input[type=search] { flex: 1; min-width: 120px; }
 .ra-search select { width: auto; }
 

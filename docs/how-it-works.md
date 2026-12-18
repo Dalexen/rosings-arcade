@@ -1,4 +1,4 @@
-# How Rosings Arcade works
+# How Arcade works (codename Rosings)
 
 ## Searching
 
@@ -9,8 +9,44 @@ website's search box, including filters such as `platform:Flash`,
 result describes a game and its **game data**: the downloadable ZIP, with its
 date, size and SHA-256 checksum.
 
-Rosings Arcade keeps search results in memory for 15 minutes, so browsing back
+Arcade keeps search results in memory for 15 minutes, so browsing back
 and forth doesn't ask Flashpoint again.
+
+### Finding the right game
+
+Flashpoint's own search lists matches alphabetically, so a search for
+`run 3` finds dozens of titles containing those words before "Run 3"
+itself. Arcade asks twice, once for the exact phrase as a title
+(`title:"run 3"`) and once for the words anywhere (up to 200 results),
+merges the answers and ranks them itself (`lib/flashpoint.js`, `score()`):
+
+| Match | Points |
+| --- | --- |
+| The title is exactly what you typed | 1200 |
+| An alternate title is exactly what you typed | 1000 |
+| The title starts with it (followed by a space) / starts with it | 700 / 600 |
+| It appears as whole words / anywhere in the title | 450 / 300 |
+| Every word you typed is in the title | +220 |
+| It matches the series, developer or a tag | small bonuses |
+| The game plays here (Flash or HTML5) / doesn't | +150 / −300 |
+
+Shorter titles win ties, so "Run 3" comes before "Run 3 Level Editor".
+The best matches are then shown 30 a page. With no words typed, the
+newest additions are listed straight from Flashpoint.
+
+Suggestions while typing use the same ranking (the top 8).
+
+The filters are fixed lists: **platform** (playable here, the default; any;
+or one platform), **genre** (a Flashpoint tag such as Puzzle or Platformer),
+**type** (game or animation) and **sort**.
+
+### Adult-only games
+
+Flashpoint's API leaves adult-only entries out unless asked for them
+(`nsfw=true`), and Arcade never asks. As a second guard, any entry carrying
+one of Flashpoint's adult tags is dropped from every list, its page answers
+"not found", and it can't be saved. Games saved by an earlier version that
+carry those tags are deleted when Arcade starts.
 
 ## Saving a game
 
@@ -19,19 +55,25 @@ Flashpoint entries come in two kinds:
 - **GameZIP entries** (most of them). One ZIP holds every file the game
   needs, laid out by the game's original web address:
   `content/<host>/<path>`. The ZIP's address on Flashpoint's download server
-  is `<game id>-<game data date, in milliseconds>.zip`. Rosings Arcade
+  is `<game id>-<game data date, in milliseconds>.zip`. Arcade
   downloads it to `/data/games/<id>.zip`, checks its SHA-256, and opens its
   table of contents to make sure it's sound.
 - **Legacy entries** (older ones). The files sit loose on Flashpoint's
-  "Legacy" file server, again by original address. Rosings Arcade fetches
+  "Legacy" file server, again by original address. Arcade fetches
   each file the first time the game asks for it and keeps it in
   `/data/legacy/<id>/<host>/<path>`.
 
-If Flashpoint's download server can't be reached (or doesn't have the ZIP),
-Rosings Arcade falls back to the Legacy server: it fetches the game's start
+Each of Flashpoint's servers has a mirror, and Arcade tries them in order
+(`FP_ZIPS`, `FP_LEGACY`, `FP_IMAGES`), so one server being down doesn't stop
+downloads.
+
+If no download server can be reached (or none has the ZIP),
+Arcade falls back to the Legacy server: it fetches the game's start
 file from there and treats the game like a Legacy entry. Many games are on
 both, so this often works; the game's page then says it is using the older
-server, and removing and saving the game again later fetches the ZIP.
+server and offers **Download again**. When Arcade starts, it also retries
+by itself any game that failed because a server was unreachable, or that
+fell back to the older server.
 
 Downloads happen one at a time, in the background, and pick up again after a
 restart.
@@ -84,7 +126,7 @@ can't remove your games or change settings.
 
 [Ruffle](https://ruffle.rs/) is an open-source Flash Player emulator written
 in Rust and compiled to WebAssembly. Its web build is published on npm as
-`@ruffle-rs/ruffle`. On first start Rosings Arcade downloads the newest
+`@ruffle-rs/ruffle`. On first start Arcade downloads the newest
 version from the npm registry, checks it against the registry's SHA-512, and
 unpacks it into `/data/ruffle`. **Settings › Update Ruffle** fetches a newer
 one.
