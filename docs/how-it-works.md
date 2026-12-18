@@ -89,9 +89,18 @@ Old web games expect to be on their original website. Flash games in
 particular load their other files (levels, music, sometimes a second SWF)
 from addresses relative to where they think they are.
 
-**Flash.** The Play page shows a frame from the games port
-(`http://<server>:8089/play/<id>`). That page loads Ruffle and a small script,
-`player.js`, which:
+**Opening a game.** Once a game is saved, Play goes to a short "Starting…"
+page on the app, whose script moves straight on to the game's own page on the
+games port, `http://<server>:8089/play/<id>?from=<app address>`. That page
+fills the window, with a slim Arcade bar on top: **Back to Arcade** (to the
+address in `from`, only if it's on the same host), the title, **Restart** and
+**Full screen**. Games aren't framed inside the app's pages: browsers may
+block a frame from another port, and a whole window is nicer to play in.
+The "Starting…" page is there because Play is a form, and browsers don't let
+a form's redirects lead to another port (`form-action 'self'`).
+
+**Flash.** The games page loads Ruffle and a small script, `player.js`,
+which:
 
 1. tells Ruffle the game's original address, e.g.
    `http://games.example.com/swf/fun.swf`, and that relative addresses start
@@ -105,8 +114,9 @@ The server answers `/c/<id>/<host>/<path>` from the saved ZIP's
 servers of the time did), or from Flashpoint's Legacy server if the ZIP
 doesn't have that file. It supports byte ranges, so audio and video seek.
 
-**HTML5.** The frame opens the game's start page directly at
-`/c/<id>/<host>/<path>`, and its relative links work the same way. A game
+**HTML5.** The games page shows the game's start page,
+`/c/<id>/<host>/<path>`, in a frame from the same games port, and its
+relative links work the same way. A game
 that loads files from a fixed address on another website may not work.
 
 **Everything else** (Shockwave, Unity, Java, Silverlight, ActiveX…) needs

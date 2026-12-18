@@ -273,21 +273,32 @@ ${!how ? flash(`${meta.platform || 'This platform'} can't run in today's web bro
 
 // The player page. While the game is still downloading it shows progress and
 // app.js reloads the page when it's ready.
-function playPage({ csrf, meta, g, frameUrl }) {
-  const ready = g && g.status === 'ready';
+// The moment before a game opens: public/app.js moves on to `url` (the game's
+// page on the games port) straight away; the button is there in case it doesn't.
+function startPage({ csrf, meta, url }) {
+  return shell('Playing ' + meta.title, 'browse', `
+<div class="cl-box">
+  <div class="cl-box-title">${esc(meta.title)}</div>
+  <div class="cl-box-body">
+    <p>Starting <b>${esc(meta.title)}</b>&hellip;</p>
+    <p><a class="cl-btn cl-btn-primary" href="${esc(url)}" data-go>${icons.svg('play')} Start the game</a>
+      <a class="cl-btn" href="/game/${esc(meta.id)}">Details</a></p>
+  </div>
+</div>`, csrf);
+}
+
+// Shown while a game is being fetched (or if fetching failed). Once it's
+// ready, /play/<id> sends the browser to the game's own page on the games port.
+function playPage({ csrf, meta, g }) {
   return shell('Playing ' + meta.title, 'browse', `
 <div class="cl-box ra-player-box">
   <div class="cl-box-title ra-player-title">
     <span>${esc(meta.title)}</span>
     <span class="ra-player-tools">
-      ${ready ? `<button class="cl-btn cl-btn-small" type="button" data-fullscreen>Full screen</button>
-      <button class="cl-btn cl-btn-small" type="button" data-reload>Restart</button>` : ''}
       <a class="cl-btn cl-btn-small" href="/game/${esc(meta.id)}">Details</a>
     </span>
   </div>
-  ${ready
-    ? `<div class="ra-stage"><iframe id="ra-frame" src="${esc(frameUrl)}" title="${esc(meta.title)}" allow="fullscreen; autoplay; gamepad"></iframe></div>`
-    : g && g.status === 'error'
+  ${g && g.status === 'error'
       ? `<div class="cl-box-body">${flash(g.error, 'error')}${postButton(`/game/${meta.id}/retry`, csrf, 'Try again', { icon: 'refresh' })}</div>`
       : `<div class="cl-box-body ra-wait" data-wait-for="${esc(meta.id)}">
           <p>Getting <b>${esc(meta.title)}</b> from Flashpoint${meta.zip ? ` (${fmtSize(meta.zip.size)})` : ''}. It will start by itself when it&rsquo;s ready.</p>
@@ -418,4 +429,4 @@ function signinPage(title, inner) {
 </div>`);
 }
 
-module.exports = { homePage, browsePage, gamePage, playPage, libraryPage, settingsPage, aboutPage, errorPage, signinPage, PLATFORMS, PLATFORM_CHOICES, SORTS, TYPES, GENRES };
+module.exports = { homePage, browsePage, gamePage, playPage, startPage, libraryPage, settingsPage, aboutPage, errorPage, signinPage, PLATFORMS, PLATFORM_CHOICES, SORTS, TYPES, GENRES };

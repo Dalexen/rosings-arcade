@@ -25,7 +25,8 @@ preserve these games.
  you search ──► Flashpoint's public catalogue (flashpointarchive.org/api/search)
  you press Play
    ├─ the server downloads the game's ZIP from Flashpoint, once, and checks it
-   └─ the Play page opens the game in a frame from the "games" port (8089)
+   └─ the game opens full-window on the "games" port (8089), under a small
+      Arcade bar (Back to Arcade, Restart, Full screen)
         Flash: Ruffle starts the game at its ORIGINAL address (http://site/game.swf);
                every file it asks for is answered from the saved ZIP
         HTML5: the game's page is served from the saved ZIP

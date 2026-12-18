@@ -67,6 +67,13 @@ function requestHost(req) {
   const m = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?$/i.exec(h);
   return m ? m[1] : 'localhost';
 }
+// The address this page of the app was opened at, e.g. "http://arcade.local"
+// or "http://192.168.12.220:8087": where the games page's "Back to Arcade" goes.
+function appOrigin(req) {
+  const h = String(req.headers.host || '').trim();
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http';
+  return /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?$/i.test(h) ? `${proto}://${h}` : `http://localhost:${config.WEB_PORT}`;
+}
 // Where games are served from, as the browser should see it.
 function contentBase(req) {
   return config.CONTENT_URL ? config.CONTENT_URL.replace(/\/+$/, '') : `http://${requestHost(req)}:${config.CONTENT_PORT}`;
@@ -169,21 +176,25 @@ async function appRoutes(req, res, url) {
     if (req.method === 'POST' && action === 'retry') { games.retry(id); return redirect(res, form.back === 'play' ? `/play/${id}` : `/game/${id}?done=retrying`); }
   }
 
-  // The player page.
+  // Playing. While the game is being fetched, a page that waits (and reloads
+  // itself when it's ready). Once it's ready, a page that moves straight on to
+  // the game's own page on the games port, which fills the window (see
+  // playerHtml). Games open there rather than in a frame on this page:
+  // browsers may block a frame from another port, and a whole window is nicer
+  // to play in anyway. It's a page with a script, not a redirect, because the
+  // Play button is a form, and browsers don't let a form's redirects lead to
+  // another port (form-action 'self').
   m = /^\/play\/([0-9a-f-]{36})$/.exec(p);
   if (req.method === 'GET' && m && isUuid(m[1])) {
     const id = m[1];
     const g = games.get(id);
     if (!g) return redirect(res, `/game/${id}`);           // not saved yet: the game page has the Play button
-    const how = fp.playable(g.meta);
-    if (!how) return redirect(res, `/game/${id}`);
-    if (g.status === 'ready') games.markPlayed(id);
-    let frameUrl = `${contentBase(req)}/play/${id}`;
-    if (how === 'html') {
-      const u = new URL(g.meta.launchUrl);
-      frameUrl = `${contentBase(req)}/c/${id}/${u.hostname}${u.pathname}${u.search}`;
+    if (!fp.playable(g.meta)) return redirect(res, `/game/${id}`);
+    if (g.status === 'ready') {
+      games.markPlayed(id);
+      return html(res, views.startPage({ csrf, meta: g.meta, url: `${contentBase(req)}/play/${id}?from=${encodeURIComponent(appOrigin(req))}` }));
     }
-    return html(res, views.playPage({ csrf, meta: g.meta, g, frameUrl }));
+    return html(res, views.playPage({ csrf, meta: g.meta, g }));
   }
 
   // My games.
@@ -269,17 +280,62 @@ function slice(start, end) {
   });
 }
 
-// The page that runs a Flash game: Ruffle fills the window; public/player.js
-// tells it where the game is and points its requests at this server.
-function playerHtml(meta) {
+// Where the games page's "Back to Arcade" goes: the app address it was opened
+// from (?from=, set by the app), if that's on this same host; otherwise the
+// app's usual port on this host. Never another site.
+function backTo(req, url) {
+  const host = requestHost(req);
+  try {
+    const u = new URL(url.searchParams.get('from') || '');
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.toLowerCase() === host.toLowerCase()
+      && u.pathname === '/' && !u.search && !u.username) return u.origin;
+  } catch { /* missing or not an address */ }
+  return `http://${host}:${config.WEB_PORT}`;
+}
+
+// The games page: a slim Arcade bar (back, title, Restart, Full screen) above
+// the game, which fills the rest of the window.
+//   Flash: Ruffle; public/player.js tells it where the game is and points its
+//          requests at this server.
+//   HTML5: the game's start page from the saved copy, in a frame from this
+//          same port.
+function playerHtml(meta, how, back) {
+  const id = esc(meta.id);
+  let stage = `<div id="player" data-id="${id}" data-launch="${esc(meta.launchUrl)}"></div>`;
+  if (how === 'html') {
+    const u = new URL(meta.launchUrl);
+    stage = `<iframe id="game" src="/c/${id}/${esc(u.hostname)}${esc(u.pathname)}${esc(u.search)}" title="${esc(meta.title)}" allow="fullscreen; autoplay; gamepad"></iframe>`;
+  }
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>${esc(meta.title)}</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#player{width:100%;height:100%}#player p{color:#fff;font:14px sans-serif;padding:20px}</style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(meta.title)} - Arcade</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;flex-direction:column;font:13px "Segoe UI",Tahoma,Arial,sans-serif}
+#bar{flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;color:#fff;background:linear-gradient(#5a9be0,#2d6ab7);border-bottom:1px solid #1d4f91}
+#bar .t{flex:1;min-width:0;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 0 rgba(0,0,0,.3)}
+#bar .b{font:inherit;color:#1d3f6e;text-decoration:none;padding:3px 10px;border:1px solid #9bb8dc;border-radius:3px;background:linear-gradient(#fff,#dfe9f5);cursor:pointer;white-space:nowrap}
+#bar .b:hover{background:linear-gradient(#fff,#cfe0f5)}
+#stage{flex:1;min-height:0;background:#000}
+#player,#game{display:block;width:100%;height:100%;border:0}
+#player p{color:#fff;padding:20px}
+</style>
 </head><body>
-<div id="player" data-id="${esc(meta.id)}" data-launch="${esc(meta.launchUrl)}"></div>
+<header id="bar">
+  <a class="b" href="${esc(back)}/game/${id}">&#9664; Back to Arcade</a>
+  <span class="t">${esc(meta.title)}</span>
+  <button class="b" type="button" data-restart>Restart</button>
+  <button class="b" type="button" data-fullscreen>Full screen</button>
+</header>
+<main id="stage">${stage}</main>
 <script src="/player.js"></script>
-<script src="/ruffle/ruffle.js"></script>
-</body></html>`;
+${how === 'flash' ? '<script src="/ruffle/ruffle.js"></script>\n' : ''}</body></html>`;
+}
+// A short message page on the games port, with the way back.
+function messageHtml(text, back) {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Arcade</title></head>
+<body style="font:14px 'Segoe UI',Tahoma,sans-serif;padding:20px"><p>${esc(text)}</p><p><a href="${esc(back)}/">Back to Arcade</a></p></body></html>`;
 }
 
 // Send a response without the app's security headers: games must be allowed
@@ -293,14 +349,18 @@ async function contentRoutes(req, res, url) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return raw(res, 405, '', { Allow: 'GET, HEAD' });
   const p = url.pathname;
 
-  // The player page and its script.
+  // The games page and its script and icon.
   let m = /^\/play\/([0-9a-f-]{36})$/.exec(p);
   if (m) {
+    const back = backTo(req, url);
+    const page = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
     const g = games.get(m[1]);
-    if (!g || g.status !== 'ready') return raw(res, 404, 'This game isn\'t saved on this server.\n', { 'Content-Type': 'text/plain' });
-    if (!ruffle.version()) return raw(res, 503, '<p style="font:14px sans-serif">Ruffle is still being installed. Try again in a minute.</p>', { 'Content-Type': 'text/html' });
-    return raw(res, 200, playerHtml(g.meta), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    const how = g && fp.playable(g.meta);
+    if (!g || g.status !== 'ready' || !how) return raw(res, 404, messageHtml('This game isn\u2019t saved on this server yet. Open it in Arcade and press Play.', back), page);
+    if (how === 'flash' && !ruffle.version()) return raw(res, 503, messageHtml('Ruffle (the Flash player) is still being installed. Try again in a minute.', back), page);
+    return raw(res, 200, playerHtml(g.meta, how, back), page);
   }
+  if (p === '/icon.svg') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, 'icon.svg')), { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=86400' });
   if (p === '/player.js') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, 'player.js')), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
 
   // Ruffle's files: /ruffle/<name>

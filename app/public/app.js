@@ -16,6 +16,12 @@
     if (q && !window.confirm(q)) e.preventDefault();
   });
 
+  // ---- Starting a game ----
+  // The "Starting…" page: go on to the game's page (on the games port) at once.
+  // replace() keeps this in-between page out of the Back button's history.
+  var go = document.querySelector('[data-go]');
+  if (go) window.location.replace(go.href);
+
   // ---- Progress bars ----
   // Any element with data-progress-for="<id>" shows a game's download state.
   // While any of them is busy, ask the server every 1.5 seconds and update.
@@ -89,18 +95,4 @@
     });
   }
 
-  // ---- Player buttons ----
-  var frame = document.getElementById('ra-frame');
-  var fs = document.querySelector('[data-fullscreen]');
-  var restart = document.querySelector('[data-reload]');
-  if (frame && fs) {
-    fs.addEventListener('click', function () {
-      var go = frame.requestFullscreen || frame.webkitRequestFullscreen;
-      if (go) go.call(frame);
-    });
-  }
-  if (frame && restart) {
-    // Setting src again reloads the frame (its address is on another port, so we can't call reload() inside it).
-    restart.addEventListener('click', function () { frame.src = frame.src; });
-  }
 })();

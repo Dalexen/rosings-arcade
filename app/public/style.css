@@ -52,8 +52,6 @@
 .ra-player-title { display: flex; align-items: center; gap: 8px; }
 .ra-player-title > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ra-player-tools { display: flex; gap: 4px; font-weight: normal; }
-.ra-stage { background: #000; }
-.ra-stage iframe { display: block; width: 100%; height: min(75vw, calc(100vh - 210px)); min-height: 360px; border: 0; }
 .ra-wait { max-width: 520px; }
 
 /* Narrower windows: one column on game pages; lists drop the Platform column

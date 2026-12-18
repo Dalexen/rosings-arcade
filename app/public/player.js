@@ -1,6 +1,7 @@
 /* ===========================================================================
-   player.js — starts a Flash game in Ruffle. Runs on the games port, inside
-   the frame on the Play page, and must load BEFORE ruffle.js.
+   player.js — the games page on the games port: the bar's buttons (Restart,
+   Full screen) and, for a Flash game, starting it in Ruffle. Must load
+   BEFORE ruffle.js.
 
    A Flash game believes it still lives at its original address (for example
    http://www.example.com/games/fun.swf) and asks for its other files there.
@@ -10,7 +11,25 @@
    =========================================================================== */
 (function () {
   'use strict';
+
+  // ---- The bar ----
+  var stage = document.getElementById('stage');
+  var fsButton = document.querySelector('[data-fullscreen]');
+  if (stage && fsButton) {
+    fsButton.addEventListener('click', function () {
+      var go = stage.requestFullscreen || stage.webkitRequestFullscreen;   // the game area only, without the bar
+      if (go) go.call(stage);
+    });
+  }
+  var restart = document.querySelector('[data-restart]');
+  if (restart) restart.addEventListener('click', function () { window.location.reload(); });
+  // An HTML5 game: give it the keyboard once it has loaded.
+  var frame = document.getElementById('game');
+  if (frame) frame.addEventListener('load', function () { try { frame.focus(); } catch (e) { /* not important */ } });
+
+  // ---- A Flash game ----
   var el = document.getElementById('player');
+  if (!el) return;                                  // an HTML5 game: nothing more to do
   var id = el.getAttribute('data-id');             // the Flashpoint game id
   var launch = el.getAttribute('data-launch');     // the game's original address
   var base = launch.slice(0, launch.lastIndexOf('/') + 1); // its folder, for relative addresses

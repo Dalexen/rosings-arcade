@@ -21,7 +21,7 @@ commented line by line.
 | `app/lib/icons.js` | The shared "Classic Live" icon set and app logos. |
 | `app/public/classic.css` | The shared "Classic Live" theme. |
 | `app/public/style.css` | The arcade's own styles. |
-| `app/public/app.js` | Confirm questions, search suggestions, live download progress bars, and the player's Full screen and Restart buttons. |
-| `app/public/player.js` | Runs on the games port: sets up Ruffle and points the game's requests at the saved files. |
+| `app/public/app.js` | Confirm questions, search suggestions, live download progress bars, and moving on from the "Starting…" page to the game. |
+| `app/public/player.js` | Runs on the games page (games port): the bar's Restart and Full screen buttons, and for Flash games, sets up Ruffle and points the game's requests at the saved files. |
 | `app/public/icons.js` | The icon set for the browser. |
 | `app/public/icon.svg` | The app's icon (dashboard tile and browser tab). |
