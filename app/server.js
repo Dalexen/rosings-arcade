@@ -35,6 +35,15 @@ const { html, json, send, redirect, esc, isUuid } = util;
 const auth = signin.create({
   appName: config.APP_NAME, cookie: 'ra_session', dataDir: config.DATA_DIR, webmailUrl: config.WEBMAIL_URL, accountsUrl: config.ACCOUNTS_URL, appId: 'arcade',
   page: (title, inner) => views.signinPage(title, inner),
+  // The first-use screens when Arcade runs on its own (see lib/signin.js).
+  welcome: {
+    about: 'Play Flash and HTML5 games from the Flashpoint archive in your browser. Games you play are saved on this server, so they start instantly next time.',
+    next: [
+      { href: '/browse?platform=Flash&sort=dateAdded', label: 'Browse games', text: 'search Flashpoint by name, genre or platform' },
+      { href: '/random', label: 'Surprise me', text: 'a handful of games picked at random' },
+      { href: '/settings', label: 'Settings', text: 'where games are saved and how much space they may use' },
+    ],
+  },
 });
 
 // ---------- Static files ----------
@@ -267,6 +276,34 @@ const TYPES = {
 };
 const typeOf = (name) => TYPES[(String(name).split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
 
+// What a file without a known extension really is, from its first bytes.
+// Many HTML5 games start from an address like ".../play" or ".../game.php";
+// sent as "application/octet-stream", the browser would download the page
+// (as a file called "play") instead of opening it. Returns a type or null.
+function sniff(found) {
+  return new Promise((resolve) => {
+    let src;
+    try { src = found.open(); } catch { resolve(null); return; }
+    let done = false;
+    const finish = (t) => { if (done) return; done = true; try { src.destroy(); } catch { /* already closed */ } resolve(t); };
+    src.once('data', (chunk) => {
+      const head = Buffer.from(chunk).subarray(0, 512);
+      const magic = head.subarray(0, 3).toString('latin1');
+      if (/^[CFZ]WS$/.test(magic)) return finish(TYPES.swf);                    // Flash
+      if (head[0] === 0x89 && magic.slice(1) === 'PN') return finish(TYPES.png);
+      if (magic === 'GIF') return finish(TYPES.gif);
+      if (head[0] === 0xff && head[1] === 0xd8) return finish(TYPES.jpg);
+      if (head.subarray(0, 4).toString('latin1') === '\0asm') return finish(TYPES.wasm);
+      const text = head.toString('utf8').replace(/^\uFEFF/, '').trimStart().toLowerCase();
+      if (/^<\?xml/.test(text)) return finish(/<html|<svg/.test(text) ? (/<svg/.test(text) ? TYPES.svg : TYPES.html) : TYPES.xml);
+      if (/^<(!doctype html|html|head|body|script|meta|title|link|style|iframe|div|p[ >]|center|table|embed|object|frameset|!--)/.test(text)) return finish(TYPES.html);
+      return finish(null);
+    });
+    src.once('error', () => finish(null));
+    src.once('end', () => finish(null));
+  });
+}
+
 // Keep only bytes start..end (inclusive) of a stream: for "Range" requests on
 // files read out of a ZIP, which can't seek.
 function slice(start, end) {
@@ -378,7 +415,9 @@ async function contentRoutes(req, res, url) {
     const [, id, host, rest] = m;
     const found = await games.resolve(id, host.toLowerCase(), rest);
     if (!found) return raw(res, 404, 'Not found\n', { 'Content-Type': 'text/plain' });
-    const headers = { 'Content-Type': typeOf(found.name), 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
+    let type = typeOf(found.name);
+    if (type === 'application/octet-stream' && found.size > 0) type = (await sniff(found)) || type;
+    const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
     let start = 0;
     let end = found.size - 1;
     let status = 200;
