@@ -20,6 +20,7 @@ module.exports = {
   // WebMail's address, for signing in with WebMail accounts (e.g.
   // http://192.168.12.147:8085). Empty = Arcade has its own admin password.
   WEBMAIL_URL: env('WEBMAIL_URL', ''),
+  ACCOUNTS_URL: env('ACCOUNTS_URL', ''),                    // the Accounts app's address, for signing in with home accounts (checked before WEBMAIL_URL)
   DATA_DIR: env('DATA_DIR', '/data'),                           // library, downloaded games, caches
   WEB_PORT: Number(env('WEB_PORT', '8087')),                    // the pages you use
   // Games run from a second port, so a game's own scripts can never reach the

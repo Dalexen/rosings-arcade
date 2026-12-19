@@ -65,6 +65,15 @@ It also **only answers home-network and VPN addresses** (192.168.x.x, 10.x.x.x,
 VPN such as [Tailscale](https://tailscale.com/). Don't forward ports 8087 or
 8089 from your router.
 
+## Home accounts
+
+With the [Accounts](https://github.com/Dalexen/gracechurch-accounts) app, set `ACCOUNTS_URL` to its
+address (for example `http://192.168.1.20:8094`) and press **Allow** next to Arcade on
+Accounts' Apps page. People then sign in with their home account, and Accounts decides who
+may use Arcade and who is an administrator here. Arcade keeps a scrambled copy of the list, so
+sign-ins keep working while Accounts is off. Without `ACCOUNTS_URL`, Arcade works as
+described above.
+
 ## Settings
 
 All optional, as environment variables:
@@ -75,6 +84,7 @@ All optional, as environment variables:
 | `CONTENT_PORT` | `8089` | Port for the games. Browsers must reach it at the same number. |
 | `CONTENT_URL` | *(automatic)* | Only if games are reached another way, e.g. through a reverse proxy: the address browsers should use. |
 | `DATA_DIR` | `/data` | Where saved games, pictures, Ruffle and settings go. |
+| `ACCOUNTS_URL` | (none) | The Accounts app's address, to sign in with home accounts (checked before `WEBMAIL_URL`). |
 | `WEBMAIL_URL` | *(empty)* | WebMail's address, to sign in with WebMail accounts. Empty: Arcade has its own admin password. |
 | `ALLOW_PUBLIC` | `false` | `true` answers any address (not recommended). |
 | `FP_SEARCH` | Flashpoint's API | Where the catalogue comes from. |

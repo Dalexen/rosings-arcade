@@ -14,7 +14,7 @@ commented line by line.
 | `app/lib/store.js` | `library.json`: My games and the settings, written safely and in batches. |
 | `app/lib/flashpoint.js` | Talks to Flashpoint's search API, caches results, ranks matches, leaves out adult-only entries, and works out each game's ZIP address and whether it plays here. |
 | `app/lib/games.js` | Saving (downloads with checksum and progress, trying each mirror), removing, retrying failed downloads at start-up, finding a playing game's files in its ZIP or on the Legacy server, and the picture cache. |
-| `app/lib/signin.js` | Sign-in with WebMail accounts (shared with the other home apps), with a 30-day offline fallback and its own admin password when there's no WebMail. Sign-ins are kept across restarts in `sessions.json` (hashed ids only). |
+| `app/lib/signin.js` | Sign-in for people, shared with the other home apps: through the Accounts app when `ACCOUNTS_URL` is set (with a scrambled copy of the list, so sign-ins work while Accounts is off), else with WebMail accounts (with a 30-day offline fallback), else Arcade's own admin password. Sign-ins are kept across restarts in `sessions.json` (hashed ids only). |
 | `app/lib/zip.js` | Reads files straight out of a ZIP (including ZIP64) without unpacking it. |
 | `app/lib/ruffle.js` | Downloads Ruffle from npm, checks it, and unpacks it with a small tar reader. |
 | `app/lib/views.js` | The HTML of every page. |

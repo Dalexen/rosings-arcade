@@ -33,7 +33,7 @@ const { html, json, send, redirect, esc, isUuid } = util;
 
 // Sign-in with your WebMail account (any WebMail user may play).
 const auth = signin.create({
-  appName: config.APP_NAME, cookie: 'ra_session', dataDir: config.DATA_DIR, webmailUrl: config.WEBMAIL_URL,
+  appName: config.APP_NAME, cookie: 'ra_session', dataDir: config.DATA_DIR, webmailUrl: config.WEBMAIL_URL, accountsUrl: config.ACCOUNTS_URL, appId: 'arcade',
   page: (title, inner) => views.signinPage(title, inner),
 });
 
