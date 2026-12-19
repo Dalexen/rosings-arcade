@@ -304,6 +304,63 @@ function sniff(found) {
   });
 }
 
+// A whole file from a saved game, as one Buffer (for pages that get changed).
+function readAll(found) {
+  return new Promise((resolve, reject) => {
+    const parts = [];
+    const src = found.open();
+    src.on('data', (c) => parts.push(Buffer.from(c)));
+    src.on('end', () => resolve(Buffer.concat(parts)));
+    src.on('error', reject);
+  });
+}
+
+// A saved game's page, changed so the files it asks for come from the saved
+// copy on this port instead of the game's old website (which the browser
+// would otherwise try to reach, and which is often gone):
+//   <base href="//site/dir/">        -> <base href="/c/<id>/site/dir/">
+//   src="http://site/x", "//site/x"  -> "/c/<id>/site/x"  (sites in the saved copy)
+//   src="/x" (from the site's root)  -> "/c/<id>/<site>/x"
+// host and rest are where the page came from; known is the set of sites in
+// the saved copy (null if unknown). The text is the page's bytes as latin1,
+// so other encodings come through untouched.
+const URL_ATTRS = /(\s(?:src|href|data|action|poster|background)\s*=\s*)(["'])([^"']*)\2/gi;
+function rewriteHtml(text, id, host, rest, known) {
+  let pageUrl;
+  try { pageUrl = new URL(`http://${host}${rest}`); } catch { return text; }
+  let siteHost = host;
+  const mine = `/c/${id}/`;
+  const local = (u) => `${mine}${u.hostname.toLowerCase()}${u.pathname}${u.search}${u.hash}`;
+  text = text.replace(/<base\b[^>]*>/i, (tag) => tag.replace(/(\shref\s*=\s*)(["']?)([^"'\s>]*)\2/i, (all, pre, q, val) => {
+    let u;
+    try { u = new URL(val.trim(), pageUrl); } catch { return all; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return all;
+    siteHost = u.hostname.toLowerCase();
+    return `${pre}${q || '"'}${local(u)}${q || '"'}`;
+  }));
+  return text.replace(URL_ATTRS, (all, pre, q, val) => {
+    const v = val.trim();
+    if (v.startsWith('//') || /^https?:\/\//i.test(v)) {
+      let u;
+      try { u = new URL(v, 'http://x'); } catch { return all; }
+      if (!known || !known.has(u.hostname.toLowerCase())) return all;
+      return `${pre}${q}${local(u)}${q}`;
+    }
+    if (v.startsWith('/') && !v.startsWith(mine)) return `${pre}${q}${mine}${siteHost}${v}${q}`;
+    return all;
+  });
+}
+
+// The game and site of the page that asked for a file (its Referer), when
+// that page is one of our /c/<id>/<site>/... pages on this same port.
+function refererGame(req) {
+  let u;
+  try { u = new URL(String(req.headers.referer || '')); } catch { return null; }
+  if (u.host.toLowerCase() !== String(req.headers.host || '').toLowerCase()) return null;
+  const m = /^\/c\/([0-9a-f-]{36})\/([a-z0-9.-]+(?::\d+)?)\//i.exec(u.pathname);
+  return m && isUuid(m[1]) ? { id: m[1], host: m[2].toLowerCase() } : null;
+}
+
 // Keep only bytes start..end (inclusive) of a stream: for "Range" requests on
 // files read out of a ZIP, which can't seek.
 function slice(start, end) {
@@ -417,6 +474,12 @@ async function contentRoutes(req, res, url) {
     if (!found) return raw(res, 404, 'Not found\n', { 'Content-Type': 'text/plain' });
     let type = typeOf(found.name);
     if (type === 'application/octet-stream' && found.size > 0) type = (await sniff(found)) || type;
+    // Pages are sent whole, changed to load the game's files from here.
+    if (type.startsWith('text/html') && found.size > 0 && found.size < 8 * 1024 * 1024) {
+      const text = (await readAll(found)).toString('latin1');
+      const body = Buffer.from(rewriteHtml(text, id, host.toLowerCase(), rest + url.search, games.hosts(id)), 'latin1');
+      return raw(res, 200, req.method === 'HEAD' ? '' : body, { 'Content-Type': type, 'Content-Length': String(body.length), 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
+    }
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
     let start = 0;
     let end = found.size - 1;
@@ -435,6 +498,15 @@ async function contentRoutes(req, res, url) {
     src.on('error', () => res.destroy());
     (status === 206 ? src.pipe(slice(start, end)) : src).pipe(res);
     return undefined;
+  }
+
+  // A file a game's script asked for from its site's root ("/data/level1.json"),
+  // which lands outside the game's folder here: the page that asked says which
+  // game and site it belongs to.
+  const ref = refererGame(req);
+  if (ref && p !== '/') {
+    const found = await games.resolve(ref.id, ref.host, p);
+    if (found) return raw(res, 302, '', { Location: `/c/${ref.id}/${ref.host}${p}${url.search}`, 'Cache-Control': 'no-store' });
   }
   return raw(res, 404, 'Not found\n', { 'Content-Type': 'text/plain' });
 }

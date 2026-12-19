@@ -293,6 +293,19 @@ function zipEntries(id) {
   return entries;
 }
 
+// The sites a saved game's files came from (the folders under content/ in its
+// ZIP), or null for a game without a ZIP.
+function hosts(id) {
+  const g = get(id);
+  if (!g || !g.meta.zip || !fs.existsSync(zipPath(id))) return null;
+  const set = new Set();
+  for (const name of zipEntries(id).keys()) {
+    const m = /^content\/([^/]+)\//.exec(name);
+    if (m) set.add(m[1]);
+  }
+  return set;
+}
+
 // Find the file a playing game asked for: http://<host><pathname>.
 // Returns { size, open() } or null. Names are matched ignoring case, because
 // these games were mostly made on Windows servers that ignored case too.
@@ -376,4 +389,4 @@ function startup() {
   setInterval(pruneImages, 3600e3).unref();
 }
 
-module.exports = { list, get, save, retry, remove, markPlayed, usage, resolve, image, startup, safeSegments };
+module.exports = { list, get, save, retry, remove, markPlayed, usage, resolve, hosts, image, startup, safeSegments };
