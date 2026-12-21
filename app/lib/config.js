@@ -42,5 +42,13 @@ module.exports = {
   // Ruffle, the open-source Flash Player emulator, from the npm registry.
   RUFFLE_META: env('RUFFLE_META', 'https://registry.npmjs.org/@ruffle-rs/ruffle/latest'),
 
-  USER_AGENT: 'RosingsArcade/1.1 (+https://github.com/Dalexen/rosings-arcade)', // identifies us politely to those servers
+  USER_AGENT: 'RosingsArcade/1.3 (+https://github.com/Dalexen/rosings-arcade)', // identifies us politely to those servers
+
+  // Game servers (Minecraft and others, lib/servers.js), run as Docker
+  // containers. They need Docker's socket shared with the app.
+  DOCKER_SOCKET: env('DOCKER_SOCKET', '/var/run/docker.sock'),
+  SERVERS_DIR: env('SERVERS_DIR', '/servers'),                  // the worlds, as this app sees them
+  SERVERS_HOST_DIR: env('SERVERS_HOST_DIR', '/DATA/AppData/rosings/servers'), // the same folder on the server itself (for Docker)
+  // The address players use (shown on the page). Empty: the address you opened Arcade with.
+  SERVER_ADDRESS: env('SERVER_ADDRESS', ''),
 };

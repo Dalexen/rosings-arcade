@@ -19,6 +19,15 @@ with, Flashpoint Archive or Ruffle. Please consider
 [supporting Flashpoint](https://flashpointarchive.org/), whose volunteers
 preserve these games.
 
+
+## What's new in 1.3.0
+
+- **Updates itself**: an Updates page for administrators checks GitHub for new releases, installs one with a click, and can install them by itself at night (3–5 a.m.).
+- **Remember this computer**: a box on the sign-in page keeps you signed in on that device for 30 days.
+- **Game servers**: set up Minecraft (Java and Bedrock), Terraria, Factorio and Valheim servers at home, start and stop them, follow what they say, and change their settings. The Minecraft license is accepted by ticking its box.
+- **Popular classics**: shelves of well-known web games (Line Rider, Fancy Pants, QWOP, Age of War, Learn to Fly and more) on the Home page and their own page.
+- **Firefox**: games run the same in Firefox. A game that stops itself because it's locked to its original website now says so, instead of showing a black window.
+
 ## How it works
 
 ```

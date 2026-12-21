@@ -14,6 +14,8 @@ let state = null;
 function defaults() {
   return {
     games: {},                 // id → { meta, savedAt, status, progress, error, plays, lastPlayed, favorite }
+    servers: {},               // game servers (lib/servers.js): id → { template, name, port, memory, options, state }
+    classics: null,            // the "Popular classics" shelf, found in the catalogue (lib/classics.js)
     settings: {
       pageSize: 40,            // games per page when browsing
     },
@@ -26,7 +28,7 @@ function load() {
   const d = defaults();
   try {
     const saved = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    state = { ...d, ...saved, settings: { ...d.settings, ...(saved.settings || {}) } };
+    state = { ...d, ...saved, settings: { ...d.settings, ...(saved.settings || {}) }, servers: saved.servers || {} };
     delete state.settings.showNsfw;   // version 1.0's "include adults-only games" setting is gone
   } catch {
     state = d;

@@ -101,6 +101,11 @@ function shell(title, active, inner, csrf, { search = {} } = {}) {
         ${item('/browse?platform=Flash&sort=dateAdded', 'flash', 'Newest Flash games', 'play')}
         ${item('/browse?platform=HTML5&sort=dateAdded', 'html5', 'Newest HTML5 games', 'play')}
         ${item('/random', 'random', 'Surprise me', 'star')}
+        ${item('/classics', 'classics', 'Popular classics', 'star')}
+      </div>
+      <div class="cl-nav-head">Play together</div>
+      <div class="cl-navlist">
+        ${item('/servers', 'servers', 'Game servers', 'server')}
       </div>
       <div class="cl-nav-head">Options</div>
       <div class="cl-navlist">
@@ -185,7 +190,30 @@ function pager(search, page, pages) {
 // ---------- Pages ----------
 
 // Home: recently played saved games, then the newest additions to Flashpoint.
-function homePage({ csrf, recent, newest, games, error, flashMsg, flashKind }) {
+// A row of game tiles (the Home page's shelves).
+function shelfTiles(list, games) {
+  return `<div class="ra-tiles">${list.map((m) => {
+    const g = games[m.id];
+    return `<a class="ra-tile" href="/game/${esc(m.id)}">${thumb(m.id, 'ra-tile-img')}<span class="ra-tile-name">${esc(m.title)}</span>
+      <span class="cl-small cl-muted">${g && g.status === 'ready' ? 'Saved' : esc(m.platform || '')}</span></a>`;
+  }).join('')}</div>`;
+}
+// The "Popular classics" shelves (Home shows the first two; /classics shows all).
+function classicsHtml(shelves, games, { limit = 0, finding = false } = {}) {
+  const names = Object.keys(shelves).filter((k) => (shelves[k] || []).length);
+  if (!names.length) return `<div class="cl-box-body"><p class="cl-muted">${finding ? 'Finding the classics in the Flashpoint catalogue&hellip; they’ll be here in a minute.' : 'The classics will appear once the Flashpoint catalogue answers.'}</p></div>`;
+  return (limit ? names.slice(0, limit) : names).map((k) => `<div class="cl-box-body"><h3 class="ra-shelf">${esc(k)}</h3>${shelfTiles(shelves[k], games)}</div>`).join('');
+}
+function classicsPage({ csrf, shelves, games, finding }) {
+  return shell('Popular classics', 'classics', `
+<div class="cl-box">
+  <div class="cl-box-title">Popular classics</div>
+  <div class="cl-box-body cl-small cl-muted">Well-known web games that play right here. Press one to see it, then Play.</div>
+  ${classicsHtml(shelves, games, { finding })}
+</div>`, csrf);
+}
+
+function homePage({ csrf, recent, newest, games, error, flashMsg, flashKind, shelves = {}, finding = false }) {
   const tiles = recent.map((g) => `
     <a class="ra-tile" href="/game/${esc(g.id)}">${thumb(g.id, 'ra-tile-img')}<span class="ra-tile-name">${esc(g.meta.title)}</span>
       <span class="cl-small cl-muted">${g.lastPlayed ? 'Played ' + fmtDate(g.lastPlayed) : 'Saved ' + fmtDate(g.savedAt)}</span></a>`).join('');
@@ -195,6 +223,10 @@ ${flash(flashMsg, flashKind)}
   <div class="cl-box-title">${recent.length ? 'Jump back in' : 'Welcome'}</div>
   <div class="cl-box-body">${recent.length ? `<div class="ra-tiles">${tiles}</div>`
     : `<p>Search the Flashpoint Archive&rsquo;s collection of web games and animations above. <b>Save</b> a game to keep a copy on this server, or press <b>Play</b> to save it and start it straight away. Flash and HTML5 games play right here in your browser.</p>`}</div>
+</div>
+<div class="cl-box">
+  <div class="cl-box-title">Popular classics <a class="cl-small" href="/classics">See them all &rsaquo;</a></div>
+  ${classicsHtml(shelves, games, { limit: 2, finding })}
 </div>
 <div class="cl-box">
   <div class="cl-box-title">Newest Flash and HTML5 additions to Flashpoint</div>
@@ -430,4 +462,112 @@ function signinPage(title, inner) {
 </div>`);
 }
 
-module.exports = { homePage, browsePage, gamePage, playPage, startPage, libraryPage, settingsPage, aboutPage, errorPage, signinPage, PLATFORMS, PLATFORM_CHOICES, SORTS, TYPES, GENRES };
+// ---------- Game servers ----------
+const STATE_TEXT = { running: ['On', 'ok'], stopped: ['Off', ''], restarting: ['Keeps restarting', 'bad'], pulling: ['Getting ready (downloading)', 'busy'], error: ['Couldn’t be set up', 'bad'], missing: ['Off', ''], unknown: ['Unknown', 'bad'] };
+const statePill = (st) => { const [t, k] = STATE_TEXT[st.state] || [st.state, '']; return `<span class="ra-state ${k}">${esc(t)}</span>`; };
+function serverAddress(s, host, T) {
+  const t = T[s.template];
+  return `<span class="cl-code">${esc(host)}${s.port === t.ports[0].port && s.template === 'minecraft' ? '' : `:${esc(s.port)}`}</span>`;
+}
+
+function serversPage({ csrf, admin, items, T, host, docker, flashMsg, flashKind }) {
+  const rows = items.map(({ s, st }) => `<tr>
+    <td><a href="/servers/${esc(s.id)}"><b>${esc(s.name)}</b></a><div class="cl-small cl-muted">${esc(T[s.template] ? T[s.template].name : s.template)}</div></td>
+    <td>${statePill(st)}</td>
+    <td>${serverAddress(s, host, T)}</td>
+    <td class="nowrap">${admin && st.state !== 'pulling' ? (st.state === 'running'
+    ? postButton(`/servers/${s.id}/stop`, csrf, 'Stop', { cls: 'cl-btn cl-btn-small' })
+    : postButton(`/servers/${s.id}/start`, csrf, 'Start', { cls: 'cl-btn cl-btn-small' })) : ''}</td>
+  </tr>`).join('');
+  const kinds = Object.entries(T).map(([k, t]) => `<li><b>${esc(t.name)}</b> &middot; <span class="cl-small cl-muted">${esc(t.about)}</span></li>`).join('');
+  return shell('Game servers', 'servers', `${flash(flashMsg, flashKind)}
+${docker.ok ? '' : flash(`Game servers need Docker: ${docker.error} Reinstall Arcade from its latest compose file, which shares Docker with it.`, 'error')}
+<div class="cl-box">
+  <div class="cl-box-title">Game servers at home</div>
+  ${rows ? `<table class="cl-table"><thead><tr><th>Server</th><th>State</th><th>Address to join</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div class="cl-box-body"><p class="cl-muted">No game servers yet.</p></div>'}
+  <div class="cl-box-body cl-small cl-muted">Anyone on your home network (or Tailscale) can join with the address shown. ${admin ? '' : 'Ask an administrator to set up or start a server.'}</div>
+</div>
+${admin ? `<div class="cl-box">
+  <div class="cl-box-title">Set up a server</div>
+  <div class="cl-box-body">
+    <ul class="ra-kinds">${kinds}</ul>
+    <form method="get" action="/servers/new" class="ra-row"><select class="cl-input" name="kind">${Object.entries(T).map(([k, t]) => `<option value="${esc(k)}">${esc(t.name)}</option>`).join('')}</select>
+      <button class="cl-btn cl-btn-primary" type="submit">Next</button></form>
+  </div>
+</div>` : ''}`, csrf);
+}
+
+function optionFields(t, values = {}) {
+  return t.options.map((o) => {
+    const v = values[o.key] !== undefined ? values[o.key] : o.def;
+    if (o.choices) return `<label class="cl-field"><span>${esc(o.label)}:</span><select class="cl-input" name="opt_${esc(o.key)}">${Object.entries(o.choices).map(([k, l]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    if (o.type === 'number') return `<label class="cl-field"><span>${esc(o.label)}:</span><input class="cl-input ra-num" type="number" name="opt_${esc(o.key)}" value="${esc(v)}" min="${o.min}" max="${o.max}" required></label>`;
+    return `<label class="cl-field"><span>${esc(o.label)}:</span><input class="cl-input" name="opt_${esc(o.key)}" value="${esc(o.secret ? '' : v)}"${o.max ? ` maxlength="${o.max}"` : ''}${o.min ? ` minlength="${o.min}" required` : ''} autocomplete="off" spellcheck="false"${o.secret && values[o.key] ? ' placeholder="Saved. Leave empty to keep it"' : ''}>${o.hint ? `<span class="cl-small cl-muted"> ${esc(o.hint)}</span>` : ''}</label>`;
+  }).join('');
+}
+
+function newServerPage({ csrf, kind, t, port, error = '', form = {} }) {
+  return shell('New game server', 'servers', `${flash(error, 'error')}
+<form method="post" action="/servers/new" class="cl-box" autocomplete="off">
+  <input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="kind" value="${esc(kind)}">
+  <div class="cl-box-title">New ${esc(t.name)} server</div>
+  <div class="cl-box-body">
+    <p class="cl-small cl-muted">${esc(t.about)}</p>
+    <label class="cl-field"><span>Name:</span><input class="cl-input" name="name" value="${esc(form.name || t.name.replace(/:.*$/, '') + ' at home')}" maxlength="40" required></label>
+    ${optionFields(t, Object.fromEntries(Object.entries(form).filter(([k]) => k.startsWith('opt_')).map(([k, v]) => [k.slice(4), v])))}
+    <label class="cl-field"><span>Memory (MB):</span><input class="cl-input ra-num" type="number" name="memory" value="${esc(form.memory || t.memory)}" min="512" max="16384" step="256" required></label>
+    <label class="cl-field"><span>Port:</span><input class="cl-input ra-num" type="number" name="port" value="${esc(form.port || port)}" min="1024" max="65000" required> <span class="cl-small cl-muted">${t.ports.map((p) => `${p.proto.toUpperCase()}`).join(' + ')}; the usual one is ${t.ports[0].port}</span></label>
+    ${t.eula ? `<label class="ra-check"><input type="checkbox" name="eula" value="1" required> I have read and accept the <a href="${esc(t.eula.url)}" target="_blank" rel="noopener noreferrer">${esc(t.eula.name)}</a> (the game's makers require this to run a server)</label>` : ''}
+    <p class="cl-small cl-muted">The first start downloads the server (a few hundred MB) and makes the world, which takes a few minutes. The world is kept in its own folder on the server, and is backed up with Arcade's app data.</p>
+    <p><button class="cl-btn cl-btn-primary" type="submit">Set it up and start it</button> <a class="cl-btn" href="/servers">Cancel</a></p>
+  </div>
+</form>`, csrf);
+}
+
+function serverPage({ csrf, admin, s, t, st, host, logs, size, flashMsg, flashKind }) {
+  const b = `/servers/${esc(s.id)}`;
+  return shell(s.name, 'servers', `${s.state === 'pulling' ? '<meta http-equiv="refresh" content="8">' : ''}${flash(flashMsg, flashKind)}
+${s.state === 'error' ? flash(`Setting it up failed: ${s.error}`, 'error') : ''}
+<div class="cl-box">
+  <div class="cl-box-title">${esc(s.name)} ${statePill(st)}</div>
+  <div class="cl-box-body">
+    <table class="ra-facts"><tbody>
+      <tr><th>Game</th><td>${esc(t.name)}</td></tr>
+      <tr><th>Join at</th><td>${serverAddress(s, host, t ? { [s.template]: t } : {})} <span class="cl-small cl-muted">(${t.ports.map((p, i) => `${p.proto.toUpperCase()} ${s.port + i}`).join(', ')})</span></td></tr>
+      <tr><th>Memory</th><td>${esc(s.memory)} MB</td></tr>
+      <tr><th>World</th><td>${esc(fmtSize(size))} <span class="cl-small cl-muted">in its folder on the server</span></td></tr>
+      ${s.state === 'pulling' ? '<tr><th>Getting ready</th><td>Downloading the server&hellip; this page refreshes by itself.</td></tr>' : ''}
+    </tbody></table>
+    ${admin && s.state !== 'pulling' ? `<div class="ra-row">${st.state === 'running'
+    ? postButton(`${b}/stop`, csrf, 'Stop') + ' ' + postButton(`${b}/restart`, csrf, 'Restart')
+    : postButton(`${b}/start`, csrf, 'Start', { cls: 'cl-btn cl-btn-primary' })}${s.state === 'error' ? ' ' + postButton(`${b}/retry`, csrf, 'Try again') : ''}</div>` : ''}
+  </div>
+</div>
+<div class="cl-box">
+  <div class="cl-box-title">What it says <span class="cl-small cl-muted">(the newest lines)</span></div>
+  <div class="cl-box-body"><pre class="ra-log">${esc(logs || 'Nothing yet.')}</pre></div>
+</div>
+${admin && s.state !== 'pulling' ? `<form method="post" action="${b}/settings" class="cl-box" autocomplete="off">
+  <input type="hidden" name="csrf" value="${esc(csrf)}">
+  <div class="cl-box-title">Settings</div>
+  <div class="cl-box-body">
+    <label class="cl-field"><span>Name:</span><input class="cl-input" name="name" value="${esc(s.name)}" maxlength="40" required></label>
+    ${optionFields(t, s.options)}
+    <label class="cl-field"><span>Memory (MB):</span><input class="cl-input ra-num" type="number" name="memory" value="${esc(s.memory)}" min="512" max="16384" step="256" required></label>
+    <p class="cl-small cl-muted">Saving restarts the server if it's on (players are disconnected for a minute). The world is kept.</p>
+    <p><button class="cl-btn cl-btn-primary" type="submit">Save</button></p>
+  </div>
+</form>
+<form method="post" action="${b}/remove" class="cl-box" data-confirm="Remove ${esc(s.name)}?">
+  <input type="hidden" name="csrf" value="${esc(csrf)}">
+  <div class="cl-box-title">Remove</div>
+  <div class="cl-box-body">
+    <label class="ra-check"><input type="checkbox" name="world" value="1"> Also delete its world (${esc(fmtSize(size))}) for good. This can't be undone.</label>
+    <p class="cl-small cl-muted">Without the tick, the world stays in its folder on the server.</p>
+    <p><button class="cl-btn cl-btn-danger" type="submit">Remove the server</button></p>
+  </div>
+</form>` : ''}`, csrf);
+}
+
+module.exports = { homePage, browsePage, gamePage, playPage, startPage, libraryPage, settingsPage, aboutPage, errorPage, signinPage, classicsPage, serversPage, newServerPage, serverPage, PLATFORMS, PLATFORM_CHOICES, SORTS, TYPES, GENRES };

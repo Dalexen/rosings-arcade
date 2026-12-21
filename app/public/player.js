@@ -27,6 +27,29 @@
   var frame = document.getElementById('game');
   if (frame) frame.addEventListener('load', function () { try { frame.focus(); } catch (e) { /* not important */ } });
 
+  // An HTML5 game that didn't start: its scripts failed (watch.js notes that)
+  // and the page shows nothing. Usually the game checks which website it's
+  // on and stops itself anywhere else (a "site lock"), so a saved copy can't
+  // run it. Say so, instead of a black window.
+  if (frame) {
+    setTimeout(function () {
+      var errors = window.__arcadeErrors || [];
+      if (!errors.length) return;
+      var shows = false;
+      try {
+        var d = frame.contentDocument;
+        shows = Boolean(d && (d.querySelector('canvas, embed, object, video') || (d.body && d.body.innerText.replace(/\s+/g, '').length > 40)));
+      } catch (e) { shows = true; }
+      if (shows) return;
+      var note = document.createElement('div');
+      note.setAttribute('role', 'status');
+      note.style.cssText = 'position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);max-width:440px;background:#fff;color:#222;padding:16px 20px;border-radius:6px;font:14px "Segoe UI",Tahoma,sans-serif;box-shadow:0 4px 20px rgba(0,0,0,.5)';
+      note.innerHTML = '<b>This game didn\u2019t start.</b><p>Some web games only run on their original website and stop themselves anywhere else, so a saved copy can\u2019t play them in any browser. Try Restart once; if it stays like this, pick another game.</p>';
+      stage.style.position = 'relative';
+      stage.appendChild(note);
+    }, 12000);
+  }
+
   // ---- A Flash game ----
   var el = document.getElementById('player');
   if (!el) return;                                  // an HTML5 game: nothing more to do

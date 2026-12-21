@@ -28,11 +28,14 @@ const games = require('./lib/games');
 const ruffle = require('./lib/ruffle');
 const views = require('./lib/views');
 const signin = require('./lib/signin');
+const servers = require('./lib/servers');   // game servers (Minecraft and others)
+const classics = require('./lib/classics'); // the "Popular classics" shelves
 
 const { html, json, send, redirect, esc, isUuid } = util;
 
 // Sign-in with your WebMail account (any WebMail user may play).
 const auth = signin.create({
+  updates: { repo: 'Dalexen/rosings-arcade' },
   appName: config.APP_NAME, cookie: 'ra_session', dataDir: config.DATA_DIR, webmailUrl: config.WEBMAIL_URL, accountsUrl: config.ACCOUNTS_URL, appId: 'arcade',
   page: (title, inner) => views.signinPage(title, inner),
   // The first-use screens when Arcade runs on its own (see lib/signin.js).
@@ -134,8 +137,14 @@ async function appRoutes(req, res, url) {
       ]);
       newest = [...flash.games, ...html5.games].sort((a, b) => String(b.dateAdded).localeCompare(String(a.dateAdded)));
     } catch (e) { error = `Couldn't reach the Flashpoint catalogue: ${e.message}`; }
-    return html(res, views.homePage({ csrf, recent, newest, games: store.load().games, error, flashMsg: done[0], flashKind: done[1] }));
+    return html(res, views.homePage({ csrf, recent, newest, games: store.load().games, error, flashMsg: done[0], flashKind: done[1], shelves: classics.shelves(), finding: classics.finding() }));
   }
+  if (req.method === 'GET' && p === '/classics') {
+    return html(res, views.classicsPage({ csrf, shelves: classics.shelves(), games: store.load().games, finding: classics.finding() }));
+  }
+
+  // ---- Game servers ----
+  if (p === '/servers' || p.startsWith('/servers/')) return gameServers(req, res, url, p, who, csrf, form, done);
 
   // Search results, and the "Surprise me" random picks.
   if (req.method === 'GET' && (p === '/browse' || p === '/random')) {
@@ -262,6 +271,76 @@ async function appRoutes(req, res, url) {
   }
 
   return html(res, views.errorPage({ csrf, title: 'Not found', message: 'There\u2019s no page at this address.' }), 404);
+}
+
+// ---------- Game servers (lib/servers.js) ----------
+// Everyone sees them; administrators set them up, start, stop and change them.
+const SERVER_DONE = { started: 'Starting it. Players can join in a minute or two.', stopped: 'Stopped.', restarted: 'Restarting it.', saved: 'Saved.', removed: 'The server was removed.', added: 'Setting it up: the first start takes a few minutes.' };
+async function gameServers(req, res, url, p, who, csrf, form) {
+  const T = servers.TEMPLATES;
+  const host = config.SERVER_ADDRESS || requestHost(req);
+  const msg = SERVER_DONE[url.searchParams.get('done')] || '';
+  const err = url.searchParams.get('error') ? String(url.searchParams.get('error')).slice(0, 300) : '';
+  const back = (to, done, error) => redirect(res, `${to}?${error ? `error=${encodeURIComponent(error)}` : `done=${done}`}`);
+  if (req.method === 'GET' && p === '/servers') {
+    const items = await Promise.all(servers.list().map(async (s) => ({ s, st: await servers.status(s) })));
+    return html(res, views.serversPage({ csrf, admin: who.admin, items, T, host, docker: await servers.available(), flashMsg: err || msg, flashKind: err ? 'error' : 'ok' }));
+  }
+  if (!who.admin && req.method !== 'GET') return html(res, views.errorPage({ csrf, title: 'Administrator only', message: 'Only an administrator can set up, start or stop game servers.' }), 403);
+  if (p === '/servers/new') {
+    if (!who.admin) return redirect(res, '/servers');
+    const kind = Object.prototype.hasOwnProperty.call(T, url.searchParams.get('kind') || form.kind) ? (url.searchParams.get('kind') || form.kind) : '';
+    if (!kind) return redirect(res, '/servers');
+    const t = T[kind];
+    if (req.method === 'GET') return html(res, views.newServerPage({ csrf, kind, t, port: servers.freePort(kind) }));
+    const again = (error) => html(res, views.newServerPage({ csrf, kind, t, port: servers.freePort(kind), error, form }), 400);
+    const name = String(form.name || '').trim().slice(0, 40);
+    if (!name) return again('Give it a name.');
+    if (t.eula && form.eula !== '1') return again(`Tick the box to accept the ${t.eula.name}: the server won't run without it.`);
+    const memory = Math.round(Number(form.memory));
+    if (!Number.isFinite(memory) || memory < 512 || memory > 16384) return again('Memory: from 512 to 16384 MB.');
+    const port = Math.round(Number(form.port));
+    if (!Number.isFinite(port) || port < 1024 || port + t.ports.length > 65000) return again('Port: from 1024 to 65000.');
+    if ([config.WEB_PORT, config.CONTENT_PORT].includes(port)) return again(`Port ${port} is Arcade's own.`);
+    const used = servers.portsInUse();
+    if (t.ports.some((x, i) => used.has(`${port + i}/${x.proto}`))) return again(`Another game server here uses port ${port}.`);
+    const o = servers.cleanOptions(kind, form);
+    if (o.error) return again(o.error);
+    if (!(await servers.available()).ok) return again('Arcade can’t reach Docker, which game servers need.');
+    const s = servers.add({ template: kind, name, memory, port, options: o.options });
+    console.log(`${who.displayName || who.username} set up the game server ${name} (${t.name})`);
+    return back(`/servers/${s.id}`, 'added');
+  }
+  const m = /^\/servers\/([0-9a-f]{8})(?:\/(start|stop|restart|retry|settings|remove))?$/.exec(p);
+  const s = m && servers.get(m[1]);
+  if (!s || !T[s.template]) return html(res, views.errorPage({ csrf, title: 'Not found', message: 'There’s no game server here.' }), 404);
+  const t = T[s.template];
+  const b = `/servers/${s.id}`;
+  if (req.method === 'GET' && !m[2]) {
+    const [st, logs] = await Promise.all([servers.status(s), servers.logs(s)]);
+    return html(res, views.serverPage({ csrf, admin: who.admin, s, t, st, host, logs, size: servers.worldSize(s), flashMsg: err || msg, flashKind: err ? 'error' : 'ok' }));
+  }
+  if (req.method !== 'POST') return redirect(res, b);
+  try {
+    if (m[2] === 'start') { await servers.start(s); return back(b, 'started'); }
+    if (m[2] === 'stop') { await servers.stop(s); return back(b, 'stopped'); }
+    if (m[2] === 'restart') { await servers.restart(s); return back(b, 'restarted'); }
+    if (m[2] === 'retry') { servers.remove(s).catch(() => {}); const again = servers.add({ template: s.template, name: s.name, memory: s.memory, port: s.port, options: s.options }); return back(`/servers/${again.id}`, 'added'); }
+    if (m[2] === 'settings') {
+      const name = String(form.name || '').trim().slice(0, 40) || s.name;
+      const memory = Math.round(Number(form.memory));
+      if (!Number.isFinite(memory) || memory < 512 || memory > 16384) return back(b, '', 'Memory: from 512 to 16384 MB.');
+      // A secret left empty keeps the saved one.
+      const f2 = { ...form };
+      for (const o of t.options) if (o.secret && !String(f2[`opt_${o.key}`] || '').trim()) f2[`opt_${o.key}`] = s.options[o.key];
+      const o = servers.cleanOptions(s.template, f2);
+      if (o.error) return back(b, '', o.error);
+      await servers.change(s, { name, memory, options: o.options });
+      return back(b, 'saved');
+    }
+    if (m[2] === 'remove') { await servers.remove(s, { deleteWorld: form.world === '1' }); return back('/servers', 'removed'); }
+  } catch (e) { return back(b, '', e.message); }
+  return redirect(res, b);
 }
 
 // ---------- Games, Ruffle and the player (CONTENT_PORT) ----------
@@ -456,7 +535,7 @@ async function contentRoutes(req, res, url) {
     return raw(res, 200, playerHtml(g.meta, how, back), page);
   }
   if (p === '/icon.svg') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, 'icon.svg')), { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=86400' });
-  if (p === '/player.js') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, 'player.js')), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+  if (p === '/player.js' || p === '/watch.js') return raw(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
 
   // Ruffle's files: /ruffle/<name>
   m = /^\/ruffle\/([A-Za-z0-9._-]+)$/.exec(p);
@@ -477,7 +556,9 @@ async function contentRoutes(req, res, url) {
     // Pages are sent whole, changed to load the game's files from here.
     if (type.startsWith('text/html') && found.size > 0 && found.size < 8 * 1024 * 1024) {
       const text = (await readAll(found)).toString('latin1');
-      const body = Buffer.from(rewriteHtml(text, id, host.toLowerCase(), rest + url.search, games.hosts(id)), 'latin1');
+      // watch.js (first thing in the page) tells the Arcade bar if the game's scripts fail.
+      const watched = /<head\b[^>]*>/i.test(text) ? text.replace(/<head\b[^>]*>/i, (h) => `${h}<script src="/watch.js"></script>`) : `<script src="/watch.js"></script>${text}`;
+      const body = Buffer.from(rewriteHtml(watched, id, host.toLowerCase(), rest + url.search, games.hosts(id)), 'latin1');
       return raw(res, 200, req.method === 'HEAD' ? '' : body, { 'Content-Type': type, 'Content-Length': String(body.length), 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
     }
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
@@ -530,6 +611,8 @@ function serve(handler) {
 }
 
 games.startup();
+servers.resume();        // finish setting up game servers cut short by a restart
+classics.shelves();      // find the "Popular classics" (in the background) if due
 // Install Ruffle on first start (in the background; the pages work meanwhile).
 if (!ruffle.version()) ruffle.install().catch((e) => { ruffleState.error = `Couldn't install Ruffle: ${e.message}`; console.error(ruffleState.error); });
 process.on('SIGTERM', () => { store.save(); process.exit(0); });
