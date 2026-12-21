@@ -557,8 +557,10 @@ async function contentRoutes(req, res, url) {
     if (type.startsWith('text/html') && found.size > 0 && found.size < 8 * 1024 * 1024) {
       const text = (await readAll(found)).toString('latin1');
       // watch.js (first thing in the page) tells the Arcade bar if the game's scripts fail.
-      const watched = /<head\b[^>]*>/i.test(text) ? text.replace(/<head\b[^>]*>/i, (h) => `${h}<script src="/watch.js"></script>`) : `<script src="/watch.js"></script>${text}`;
-      const body = Buffer.from(rewriteHtml(watched, id, host.toLowerCase(), rest + url.search, games.hosts(id)), 'latin1');
+      // Added after rewriteHtml, which would otherwise move its address into the game's files.
+      const rewritten = rewriteHtml(text, id, host.toLowerCase(), rest + url.search, games.hosts(id));
+      const tag = '<script src="/watch.js"></script>';
+      const body = Buffer.from(/<head\b[^>]*>/i.test(rewritten) ? rewritten.replace(/<head\b[^>]*>/i, (h) => h + tag) : tag + rewritten, 'latin1');
       return raw(res, 200, req.method === 'HEAD' ? '' : body, { 'Content-Type': type, 'Content-Length': String(body.length), 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
     }
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': '*' };
