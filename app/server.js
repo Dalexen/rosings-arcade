@@ -87,8 +87,20 @@ function appOrigin(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? 'https' : 'http';
   return /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?$/i.test(h) ? `${proto}://${h}` : `http://localhost:${config.WEB_PORT}`;
 }
+// Outside addresses (PUBLIC_CONTENT): [{ app: 'arcade.example.com', content: 'https://arcade-games.example.com', contentHost }]
+const OUTSIDE = String(config.PUBLIC_CONTENT || '').split(/[\s,]+/).filter(Boolean).map((pair) => {
+  const i = pair.indexOf('=');
+  if (i < 1) return null;
+  try {
+    const u = new URL(pair.slice(i + 1));
+    if (!/^https?:$/.test(u.protocol)) return null;
+    return { app: pair.slice(0, i).trim().toLowerCase(), content: u.origin, contentHost: u.hostname.toLowerCase() };
+  } catch { return null; }
+}).filter(Boolean);
 // Where games are served from, as the browser should see it.
 function contentBase(req) {
+  const pub = OUTSIDE.find((x) => x.app === requestHost(req).toLowerCase());
+  if (pub) return pub.content;
   return config.CONTENT_URL ? config.CONTENT_URL.replace(/\/+$/, '') : `http://${requestHost(req)}:${config.CONTENT_PORT}`;
 }
 // A game's details: from My games if saved, otherwise from the catalogue.
@@ -459,12 +471,14 @@ function slice(start, end) {
 // app's usual port on this host. Never another site.
 function backTo(req, url) {
   const host = requestHost(req);
+  const pub = OUTSIDE.find((x) => x.contentHost === host.toLowerCase());   // opened at an outside games address
   try {
     const u = new URL(url.searchParams.get('from') || '');
-    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.toLowerCase() === host.toLowerCase()
+    const h = u.hostname.toLowerCase();
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && (h === host.toLowerCase() || (pub && h === pub.app))
       && u.pathname === '/' && !u.search && !u.username) return u.origin;
   } catch { /* missing or not an address */ }
-  return `http://${host}:${config.WEB_PORT}`;
+  return pub ? `https://${pub.app}` : `http://${host}:${config.WEB_PORT}`;
 }
 
 // The games page: a slim Arcade bar (back, title, Restart, Full screen) above

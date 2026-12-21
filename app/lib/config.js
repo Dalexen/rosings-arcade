@@ -29,6 +29,11 @@ module.exports = {
   // Only if games are reached some other way (a reverse proxy, a different
   // outside port): the address browsers should use for them, e.g. http://arcade-games.lan
   CONTENT_URL: env('CONTENT_URL', ''),
+  // Outside addresses (e.g. a Cloudflare tunnel), as "app address=games address"
+  // pairs, comma-separated: arcade.example.com=https://arcade-games.example.com
+  // Pages opened at arcade.example.com then load games from the second address,
+  // and "Back to Arcade" there returns to the first. At home nothing changes.
+  PUBLIC_CONTENT: env('PUBLIC_CONTENT', ''),
   ALLOW_PUBLIC: env('ALLOW_PUBLIC', 'false') === 'true',        // false: only home network and VPN addresses may connect
 
   // Flashpoint Archive services. The file servers are lists: if the first

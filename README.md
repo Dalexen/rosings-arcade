@@ -20,6 +20,10 @@ with, Flashpoint Archive or Ruffle. Please consider
 preserve these games.
 
 
+## What's new in 1.3.2
+
+- Works through an outside address such as a Cloudflare tunnel: set `PUBLIC_CONTENT` (e.g. `arcade.example.com=https://arcade-games.example.com`) and games load from the outside games address, with "Back to Arcade" returning to the outside app address.
+
 ## What's new in 1.3.0
 
 - **Updates itself**: an Updates page for administrators checks GitHub for new releases, installs one with a click, and can install them by itself at night (3–5 a.m.).
@@ -92,6 +96,7 @@ All optional, as environment variables:
 | `WEB_PORT` | `8087` | Port for the pages. |
 | `CONTENT_PORT` | `8089` | Port for the games. Browsers must reach it at the same number. |
 | `CONTENT_URL` | *(automatic)* | Only if games are reached another way, e.g. through a reverse proxy: the address browsers should use. |
+| `PUBLIC_CONTENT` | *(empty)* | Outside addresses, e.g. through a Cloudflare tunnel: `arcade.example.com=https://arcade-games.example.com` (comma-separate several). Pages opened at the first address load games from the second; at home nothing changes. |
 | `DATA_DIR` | `/data` | Where saved games, pictures, Ruffle and settings go. |
 | `ACCOUNTS_URL` | (none) | The Accounts app's address, to sign in with home accounts (checked before `WEBMAIL_URL`). |
 | `WEBMAIL_URL` | *(empty)* | WebMail's address, to sign in with WebMail accounts. Empty: Arcade has its own admin password. |
